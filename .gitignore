@@ -1,0 +1,5 @@
+﻿/target
+/data/*.json
+/images/*
+!data/.gitkeep
+!images/.gitkeep

@@ -1,0 +1,155 @@
+﻿import { Button, LineEdit, ListView, VerticalBox, HorizontalBox } from "std-widgets.slint";
+
+export struct ItemRow {
+    id: string,
+    nama: string,
+    kategori: string,
+    stok: int,
+    harga_jual: int,
+    untung: int,
+}
+
+export component AppWindow inherits Window {
+    title: "StokNiaga";
+    min-width: 960px;
+    min-height: 600px;
+    background: #14171d;
+
+    in-out property <string> query: "";
+    in property <string> status: "Siap";
+    in property <int> total_item: 0;
+    in property <int> total_stok: 0;
+    in property <int> total_untung: 0;
+    in property <[ItemRow]> items: [];
+
+    in-out property <string> f_nama: "";
+    in-out property <string> f_kategori: "Barang";
+    in-out property <string> f_stok: "1";
+    in-out property <string> f_modal: "0";
+    in-out property <string> f_jual: "0";
+
+    callback search-changed(string);
+    callback add-item();
+    callback sell-one(string);
+    callback reload-data();
+
+    HorizontalBox {
+        padding: 14px;
+        spacing: 14px;
+
+        // Panel Kiri: Daftar & Cari
+        VerticalBox {
+            horizontal-stretch: 3;
+            spacing: 10px;
+
+            HorizontalBox {
+                spacing: 8px;
+                Text {
+                    text: "StokNiaga";
+                    color: #f3f6fb;
+                    font-size: 20px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                LineEdit {
+                    horizontal-stretch: 1;
+                    placeholder-text: "Cari barang / pulsa / token...";
+                    text <=> root.query;
+                    edited(t) => { root.search-changed(t); }
+                }
+                Button {
+                    text: "Muat Ulang";
+                    clicked => { root.reload-data(); }
+                }
+            }
+
+            Rectangle {
+                background: #1c212b;
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: #2c3444;
+                vertical-stretch: 1;
+
+                ListView {
+                    for row in root.items : Rectangle {
+                        height: 56px;
+                        background: transparent;
+                        HorizontalBox {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 10px;
+                            VerticalBox {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Text {
+                                    text: row.nama;
+                                    color: #e8edf5;
+                                    font-size: 14px;
+                                    font-weight: 600;
+                                }
+                                Text {
+                                    text: row.kategori + "  •  Stok: " + row.stok + "  •  Untung/unit: Rp " + row.untung;
+                                    color: #93a1b5;
+                                    font-size: 12px;
+                                }
+                            }
+                            Text {
+                                text: "Rp " + row.harga_jual;
+                                color: #6ee7b7;
+                                font-size: 14px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                            Button {
+                                text: "Jual 1";
+                                enabled: row.stok > 0;
+                                clicked => { root.sell-one(row.id); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Text {
+                text: root.status;
+                color: #7d8da3;
+                font-size: 12px;
+            }
+        }
+
+        // Panel Kanan: Ringkasan & Input Cepat
+        Rectangle {
+            width: 300px;
+            background: #1c212b;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: #2c3444;
+
+            VerticalBox {
+                padding: 14px;
+                spacing: 10px;
+
+                Text { text: "Ringkasan"; color: #f3f6fb; font-size: 16px; font-weight: 700; }
+                Text { text: "Total Item: " + root.total_item; color: #cbd5e1; }
+                Text { text: "Total Stok: " + root.total_stok; color: #cbd5e1; }
+                Text { text: "Estimasi Untung: Rp " + root.total_untung; color: #6ee7b7; font-weight: 700; }
+
+                Rectangle { height: 1px; background: #2c3444; }
+
+                Text { text: "Tambah Item Baru"; color: #f3f6fb; font-size: 15px; font-weight: 700; }
+                LineEdit { placeholder-text: "Nama item"; text <=> root.f_nama; }
+                LineEdit { placeholder-text: "Kategori (Barang/Pulsa/Token)"; text <=> root.f_kategori; }
+                LineEdit { placeholder-text: "Stok awal"; text <=> root.f_stok; }
+                LineEdit { placeholder-text: "Harga modal (Rp)"; text <=> root.f_modal; }
+                LineEdit { placeholder-text: "Harga jual (Rp)"; text <=> root.f_jual; }
+
+                Button {
+                    text: "Simpan Item";
+                    clicked => { root.add-item(); }
+                }
+
+                Rectangle { vertical-stretch: 1; }
+            }
+        }
+    }
+}
