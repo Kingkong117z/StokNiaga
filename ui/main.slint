@@ -1,4 +1,4 @@
-﻿import { Button, CheckBox, LineEdit, ListView, TextEdit, VerticalBox, HorizontalBox } from "std-widgets.slint";
+﻿import { Button, CheckBox, LineEdit, ListView, ScrollView, TextEdit, VerticalBox, HorizontalBox } from "std-widgets.slint";
 
 export struct ItemRow {
     id: string,
@@ -14,9 +14,8 @@ export struct ItemRow {
     created_at: string,
     updated_at: string,
     foto1: image,
-    foto2: image,
-    foto3: image,
     foto_count: int,
+    is_editing: bool,
 }
 
 export struct GridRow {
@@ -26,27 +25,39 @@ export struct GridRow {
     count: int,
 }
 
+export struct SaleRow {
+    id: string,
+    item_nama: string,
+    kategori: string,
+    qty: int,
+    omzet_fmt: string,
+    untung_fmt: string,
+    tanggal: string,
+}
+
 component ProductCard inherits Rectangle {
     in property <ItemRow> item;
     callback sell-click(string);
     callback edit-click(string);
+    callback wa-click(string);
     callback preview-click(string, int);
 
-    background: #1c212b;
+    height: 350px;
+    background: root.item.is_editing ? #1e293b : #1c212b;
     border-radius: 10px;
-    border-width: 1px;
-    border-color: #2c3444;
+    border-width: root.item.is_editing ? 2px : 1px;
+    border-color: root.item.is_editing ? #38bdf8 : #2c3444;
     clip: true;
 
     VerticalBox {
         padding: 10px;
-        spacing: 6px;
+        spacing: 5px;
 
-        // Area Foto Utama (klik untuk perbesar)
+        // Area Foto (contain = tidak gepeng & tidak terpotong)
         Rectangle {
-            height: 132px;
+            height: 155px;
             border-radius: 8px;
-            background: #14171d;
+            background: #0f1217;
             clip: true;
 
             if root.item.foto_count == 0 : Text {
@@ -60,19 +71,19 @@ component ProductCard inherits Rectangle {
                 width: 100%;
                 height: 100%;
                 source: root.item.foto1;
-                image-fit: cover;
+                image-fit: contain;
             }
             if root.item.foto_count >= 1 : TouchArea {
                 mouse-cursor: pointer;
                 clicked => { root.preview-click(root.item.id, 0); }
             }
             if root.item.foto_count > 1 : Rectangle {
-                x: parent.width - 42px;
+                x: parent.width - 44px;
                 y: 6px;
-                width: 36px;
+                width: 38px;
                 height: 18px;
                 border-radius: 9px;
-                background: #000000aa;
+                background: #000000cc;
                 Text {
                     text: root.item.foto_count + " foto";
                     color: #f3f6fb;
@@ -81,9 +92,24 @@ component ProductCard inherits Rectangle {
                     vertical-alignment: center;
                 }
             }
+            if root.item.is_editing : Rectangle {
+                x: 6px;
+                y: 6px;
+                width: 96px;
+                height: 20px;
+                border-radius: 4px;
+                background: #0284c7;
+                Text {
+                    text: "SEDANG DIEDIT";
+                    color: #ffffff;
+                    font-size: 9px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
         }
 
-        // Nama & Badge
         Text {
             text: root.item.nama;
             color: #e8edf5;
@@ -96,8 +122,6 @@ component ProductCard inherits Rectangle {
             color: #93a1b5;
             font-size: 11px;
         }
-
-        // Harga & Laba
         Text {
             text: "Rp " + root.item.harga_jual_fmt;
             color: #f3f6fb;
@@ -110,24 +134,14 @@ component ProductCard inherits Rectangle {
             font-size: 10px;
             overflow: elide;
         }
-
-        // Deskripsi & Link (opsional)
         if root.item.deskripsi != "" : Text {
             text: root.item.deskripsi;
             color: #cbd5e1;
             font-size: 10px;
-            max-height: 28px;
+            max-height: 26px;
             wrap: word-wrap;
             overflow: elide;
         }
-        if root.item.link_beli != "" : Text {
-            text: root.item.link_beli;
-            color: #60a5fa;
-            font-size: 10px;
-            overflow: elide;
-        }
-
-        // Tanggal Ditambahkan & Diperbarui
         Text {
             text: "Dibuat: " + root.item.created_at + "\nDiubah: " + root.item.updated_at;
             color: #64748b;
@@ -136,10 +150,9 @@ component ProductCard inherits Rectangle {
 
         Rectangle { vertical-stretch: 1; }
 
-        // Tombol Aksi
         HorizontalBox {
             padding: 0px;
-            spacing: 6px;
+            spacing: 4px;
             Button {
                 horizontal-stretch: 1;
                 text: "Terjual";
@@ -148,8 +161,12 @@ component ProductCard inherits Rectangle {
             }
             Button {
                 horizontal-stretch: 1;
-                text: "Edit";
+                text: root.item.is_editing ? "Diedit" : "Edit";
                 clicked => { root.edit-click(root.item.id); }
+            }
+            Button {
+                text: "WA";
+                clicked => { root.wa-click(root.item.id); }
             }
         }
     }
@@ -157,10 +174,12 @@ component ProductCard inherits Rectangle {
 
 export component AppWindow inherits Window {
     title: "StokNiaga";
-    min-width: 1080px;
+    min-width: 1100px;
     min-height: 740px;
     background: #14171d;
 
+    // 0 = Barang Fisik, 1 = Digital (Pulsa & Lainnya), 2 = Riwayat Pemasukan
+    in-out property <int> active_tab: 0;
     in-out property <string> query: "";
     in property <string> status: "Siap";
     in property <string> total_item: "0";
@@ -168,7 +187,17 @@ export component AppWindow inherits Window {
     in property <string> total_untung_fmt: "0";
     in property <[GridRow]> grid_rows: [];
 
+    // Riwayat Pemasukan
+    in-out property <string> hist_period: "all";
+    in-out property <string> hist_from: "";
+    in-out property <string> hist_to: "";
+    in-out property <string> hist_query: "";
+    in property <string> hist_summary: "0 transaksi";
+    in property <[SaleRow]> sale_rows: [];
+
+    // Form Tambah / Edit
     in property <bool> is_editing: false;
+    in property <string> editing_label: "";
     in-out property <string> f_nama: "";
     in-out property <string> f_kategori: "Barang";
     in-out property <string> f_stok: "1";
@@ -180,18 +209,25 @@ export component AppWindow inherits Window {
     in-out property <string> f_foto_url: "";
     in property <string> f_foto_label: "0/3 foto";
 
+    // Preview Gambar
     in property <bool> preview_open: false;
     in property <image> preview_image;
     in property <string> preview_title: "";
     in property <int> preview_index: 0;
     in property <int> preview_total: 0;
 
+    // Popup Terjual
     in property <bool> sell_open: false;
     in property <string> sell_title: "";
     in property <int> sell_max_stok: 0;
     in-out property <string> sell_qty: "1";
 
+    callback switch-tab(int);
     callback search-changed(string);
+    callback hist-filter-changed();
+    callback set-hist-period(string);
+    callback delete-sale(string);
+    callback delete-filtered-sales();
     callback format-modal(string);
     callback format-jual(string);
     callback pick-photo();
@@ -201,23 +237,27 @@ export component AppWindow inherits Window {
     callback save-item();
     callback start-edit(string);
     callback cancel-edit();
+    callback copy-wa(string);
     callback open-sell(string);
     callback confirm-sell();
     callback close-sell();
     callback reload-data();
+    callback backup-data();
+    callback restore-data();
     callback open-preview(string, int);
     callback nav-preview(int);
     callback close-preview();
 
     HorizontalBox {
-        padding: 14px;
-        spacing: 14px;
+        padding: 12px;
+        spacing: 12px;
 
-        // Panel Kiri: Grid Katalog & Cari
+        // Panel Kiri
         VerticalBox {
             horizontal-stretch: 3;
-            spacing: 10px;
+            spacing: 8px;
 
+            // Header + Tab Navigasi
             HorizontalBox {
                 padding: 0px;
                 spacing: 8px;
@@ -228,24 +268,46 @@ export component AppWindow inherits Window {
                     font-weight: 700;
                     vertical-alignment: center;
                 }
-                LineEdit {
-                    horizontal-stretch: 1;
-                    placeholder-text: "Cari barang / pulsa / token / spec...";
-                    text <=> root.query;
-                    edited(t) => { root.search-changed(t); }
+                Button {
+                    text: "Barang Fisik";
+                    primary: root.active_tab == 0;
+                    clicked => { root.switch-tab(0); }
                 }
+                Button {
+                    text: "Digital (Pulsa/Lain)";
+                    primary: root.active_tab == 1;
+                    clicked => { root.switch-tab(1); }
+                }
+                Button {
+                    text: "Riwayat";
+                    primary: root.active_tab == 2;
+                    clicked => { root.switch-tab(2); }
+                }
+                Rectangle { horizontal-stretch: 1; }
                 Button {
                     text: "Muat Ulang";
                     clicked => { root.reload-data(); }
                 }
             }
 
-            Rectangle {
-                background: #14171d;
+            // Tab 0 & 1: Katalog Grid
+            if root.active_tab != 2 : VerticalBox {
+                padding: 0px;
+                spacing: 8px;
                 vertical-stretch: 1;
 
+                LineEdit {
+                    placeholder-text: root.active_tab == 0
+                        ? "Cari barang fisik / spec..."
+                        : "Cari pulsa / token / produk digital...";
+                    text <=> root.query;
+                    edited(t) => { root.search-changed(t); }
+                }
+
                 ListView {
+                    vertical-stretch: 1;
                     for gr in root.grid_rows : HorizontalBox {
+                        height: 360px;
                         padding-top: 0px;
                         padding-left: 0px;
                         padding-right: 4px;
@@ -257,6 +319,7 @@ export component AppWindow inherits Window {
                             item: gr.c0;
                             sell-click(id) => { root.open-sell(id); }
                             edit-click(id) => { root.start-edit(id); }
+                            wa-click(id) => { root.copy-wa(id); }
                             preview-click(id, i) => { root.open-preview(id, i); }
                         }
                         if gr.count >= 2 : ProductCard {
@@ -264,6 +327,7 @@ export component AppWindow inherits Window {
                             item: gr.c1;
                             sell-click(id) => { root.open-sell(id); }
                             edit-click(id) => { root.start-edit(id); }
+                            wa-click(id) => { root.copy-wa(id); }
                             preview-click(id, i) => { root.open-preview(id, i); }
                         }
                         if gr.count < 2 : Rectangle { horizontal-stretch: 1; }
@@ -273,6 +337,7 @@ export component AppWindow inherits Window {
                             item: gr.c2;
                             sell-click(id) => { root.open-sell(id); }
                             edit-click(id) => { root.start-edit(id); }
+                            wa-click(id) => { root.copy-wa(id); }
                             preview-click(id, i) => { root.open-preview(id, i); }
                         }
                         if gr.count < 3 : Rectangle { horizontal-stretch: 1; }
@@ -280,115 +345,216 @@ export component AppWindow inherits Window {
                 }
             }
 
-            Text {
-                text: root.status;
-                color: #7d8da3;
-                font-size: 12px;
-            }
-        }
+            // Tab 2: Riwayat Pemasukan
+            if root.active_tab == 2 : VerticalBox {
+                padding: 0px;
+                spacing: 8px;
+                vertical-stretch: 1;
 
-        // Panel Kanan: Ringkasan & Form Tambah / Edit
-        Rectangle {
-            width: 320px;
-            background: #1c212b;
-            border-radius: 8px;
-            border-width: 1px;
-            border-color: root.is_editing ? #60a5fa : #2c3444;
-
-            VerticalBox {
-                padding: 12px;
-                spacing: 5px;
-
-                Text { text: "Ringkasan"; color: #f3f6fb; font-size: 15px; font-weight: 700; }
-                Text { text: "Total Item: " + root.total_item + "  •  Total Stok: " + root.total_stok; color: #cbd5e1; font-size: 12px; }
-                Text { text: "Estimasi Untung: Rp " + root.total_untung_fmt; color: #6ee7b7; font-weight: 700; font-size: 13px; }
-
-                Rectangle { height: 1px; background: #2c3444; }
-
-                Text {
-                    text: root.is_editing ? "Edit Item" : "Tambah Item Baru";
-                    color: root.is_editing ? #60a5fa : #f3f6fb;
-                    font-size: 14px;
-                    font-weight: 700;
-                }
-
-                Text { text: "Nama Item"; color: #93a1b5; font-size: 11px; }
-                LineEdit { placeholder-text: "Contoh: Pulsa 10k"; text <=> root.f_nama; }
-
-                Text { text: "Kategori (Barang / Pulsa / Token)"; color: #93a1b5; font-size: 11px; }
-                LineEdit { placeholder-text: "Barang / Pulsa / Token"; text <=> root.f_kategori; }
-
-                Text { text: "Stok"; color: #93a1b5; font-size: 11px; }
-                LineEdit { placeholder-text: "1"; text <=> root.f_stok; }
-
-                Text { text: "Harga Modal (Rp)"; color: #93a1b5; font-size: 11px; }
-                LineEdit {
-                    placeholder-text: "0";
-                    text <=> root.f_modal;
-                    edited(t) => { root.format-modal(t); }
-                }
-                CheckBox {
-                    text: "Modal = total semua stok";
-                    checked <=> root.f_modal_is_total;
-                }
-
-                Text { text: "Harga Jual (Rp)"; color: #93a1b5; font-size: 11px; }
-                LineEdit {
-                    placeholder-text: "0";
-                    text <=> root.f_jual;
-                    edited(t) => { root.format-jual(t); }
-                }
-
-                Text { text: "Deskripsi / Spec"; color: #93a1b5; font-size: 11px; }
-                TextEdit {
-                    height: 54px;
-                    wrap: word-wrap;
-                    text <=> root.f_deskripsi;
-                }
-
-                Text { text: "Link Beli / Sumber"; color: #93a1b5; font-size: 11px; }
-                LineEdit {
-                    placeholder-text: "https://... atau nama toko";
-                    text <=> root.f_link_beli;
-                }
-
-                Text { text: "Foto Barang (maks. 3): " + root.f_foto_label; color: #93a1b5; font-size: 11px; }
                 HorizontalBox {
                     padding: 0px;
                     spacing: 6px;
-                    Button { text: "Upload"; clicked => { root.pick-photo(); } }
-                    Button { text: "Paste"; clicked => { root.paste-photo(); } }
-                    Button { text: "Reset"; clicked => { root.clear-photos(); } }
+                    Button { text: "Semua"; primary: root.hist_period == "all"; clicked => { root.set-hist-period("all"); } }
+                    Button { text: "Hari Ini"; primary: root.hist_period == "day"; clicked => { root.set-hist-period("day"); } }
+                    Button { text: "Minggu Ini"; primary: root.hist_period == "week"; clicked => { root.set-hist-period("week"); } }
+                    Button { text: "Bulan Ini"; primary: root.hist_period == "month"; clicked => { root.set-hist-period("month"); } }
+                    Button { text: "Tahun Ini"; primary: root.hist_period == "year"; clicked => { root.set-hist-period("year"); } }
                 }
                 HorizontalBox {
                     padding: 0px;
                     spacing: 6px;
                     LineEdit {
+                        placeholder-text: "Dari (YYYY-MM-DD)";
+                        text <=> root.hist_from;
+                        edited(_) => { root.hist-filter-changed(); }
+                    }
+                    LineEdit {
+                        placeholder-text: "Sampai (YYYY-MM-DD)";
+                        text <=> root.hist_to;
+                        edited(_) => { root.hist-filter-changed(); }
+                    }
+                    LineEdit {
                         horizontal-stretch: 1;
-                        placeholder-text: "Tempel URL gambar...";
-                        text <=> root.f_foto_url;
+                        placeholder-text: "Cari nama barang...";
+                        text <=> root.hist_query;
+                        edited(_) => { root.hist-filter-changed(); }
                     }
                     Button {
-                        text: "Ambil";
-                        clicked => { root.fetch-photo-url(root.f_foto_url); }
+                        text: "Hapus Terfilter";
+                        clicked => { root.delete-filtered-sales(); }
                     }
                 }
 
-                HorizontalBox {
-                    padding: 0px;
-                    spacing: 6px;
-                    Button {
-                        horizontal-stretch: 1;
-                        text: root.is_editing ? "Simpan Perubahan" : "Simpan Item";
-                        clicked => { root.save-item(); }
-                    }
-                    if root.is_editing : Button {
-                        text: "Batal";
-                        clicked => { root.cancel-edit(); }
+                Rectangle {
+                    background: #1c212b;
+                    border-radius: 6px;
+                    border-width: 1px;
+                    border-color: #2c3444;
+                    height: 36px;
+                    Text {
+                        text: root.hist_summary;
+                        color: #6ee7b7;
+                        font-size: 12px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
                     }
                 }
 
-                Rectangle { vertical-stretch: 1; }
+                ListView {
+                    vertical-stretch: 1;
+                    for s in root.sale_rows : Rectangle {
+                        height: 54px;
+                        background: #1c212b;
+                        border-radius: 6px;
+                        border-width: 1px;
+                        border-color: #262d3b;
+                        HorizontalBox {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 10px;
+                            VerticalBox {
+                                padding: 0px;
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Text {
+                                    text: s.item_nama + "  (x" + s.qty + ")  •  " + s.kategori;
+                                    color: #e8edf5;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                }
+                                Text {
+                                    text: s.tanggal + "  •  Omzet Rp " + s.omzet_fmt + "  •  Untung Rp " + s.untung_fmt;
+                                    color: #93a1b5;
+                                    font-size: 11px;
+                                }
+                            }
+                            Button {
+                                text: "Hapus";
+                                clicked => { root.delete-sale(s.id); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Text {
+                text: root.status;
+                color: #7d8da3;
+                font-size: 11px;
+            }
+        }
+
+        // Panel Kanan: Ringkasan, Backup/Restore & Form Tambah / Edit
+        Rectangle {
+            width: 320px;
+            background: #1c212b;
+            border-radius: 8px;
+            border-width: root.is_editing ? 2px : 1px;
+            border-color: root.is_editing ? #38bdf8 : #2c3444;
+
+            ScrollView {
+                VerticalBox {
+                    padding: 12px;
+                    spacing: 5px;
+
+                    Text { text: "Ringkasan"; color: #f3f6fb; font-size: 15px; font-weight: 700; }
+                    Text { text: "Total Item: " + root.total_item + "  •  Total Stok: " + root.total_stok; color: #cbd5e1; font-size: 12px; }
+                    Text { text: "Total Untung: Rp " + root.total_untung_fmt; color: #6ee7b7; font-weight: 700; font-size: 13px; }
+
+                    HorizontalBox {
+                        padding: 0px;
+                        spacing: 6px;
+                        Button { horizontal-stretch: 1; text: "Backup"; clicked => { root.backup-data(); } }
+                        Button { horizontal-stretch: 1; text: "Restore"; clicked => { root.restore-data(); } }
+                    }
+
+                    Rectangle { height: 1px; background: #2c3444; }
+
+                    Text {
+                        text: root.is_editing ? "EDIT: " + root.editing_label : "Tambah Item Baru";
+                        color: root.is_editing ? #38bdf8 : #f3f6fb;
+                        font-size: 13px;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+
+                    Text { text: "Nama Item"; color: #93a1b5; font-size: 11px; }
+                    LineEdit { placeholder-text: "Contoh: Pulsa 10k"; text <=> root.f_nama; }
+
+                    Text { text: "Kategori (Barang / Pulsa / Token / Lainnya)"; color: #93a1b5; font-size: 11px; }
+                    LineEdit { placeholder-text: "Barang / Pulsa / Token"; text <=> root.f_kategori; }
+
+                    Text { text: "Stok"; color: #93a1b5; font-size: 11px; }
+                    LineEdit { placeholder-text: "1"; text <=> root.f_stok; }
+
+                    Text { text: "Harga Modal (Rp)"; color: #93a1b5; font-size: 11px; }
+                    LineEdit {
+                        placeholder-text: "0";
+                        text <=> root.f_modal;
+                        edited(t) => { root.format-modal(t); }
+                    }
+                    CheckBox {
+                        text: "Modal = total semua stok";
+                        checked <=> root.f_modal_is_total;
+                    }
+
+                    Text { text: "Harga Jual (Rp)"; color: #93a1b5; font-size: 11px; }
+                    LineEdit {
+                        placeholder-text: "0";
+                        text <=> root.f_jual;
+                        edited(t) => { root.format-jual(t); }
+                    }
+
+                    Text { text: "Deskripsi / Spec"; color: #93a1b5; font-size: 11px; }
+                    TextEdit {
+                        height: 52px;
+                        wrap: word-wrap;
+                        text <=> root.f_deskripsi;
+                    }
+
+                    Text { text: "Link Beli / Sumber"; color: #93a1b5; font-size: 11px; }
+                    LineEdit {
+                        placeholder-text: "https://... atau nama toko";
+                        text <=> root.f_link_beli;
+                    }
+
+                    Text { text: "Foto Barang (maks. 3, auto-kompres): " + root.f_foto_label; color: #93a1b5; font-size: 10px; }
+                    HorizontalBox {
+                        padding: 0px;
+                        spacing: 6px;
+                        Button { text: "Upload"; clicked => { root.pick-photo(); } }
+                        Button { text: "Paste"; clicked => { root.paste-photo(); } }
+                        Button { text: "Reset"; clicked => { root.clear-photos(); } }
+                    }
+                    HorizontalBox {
+                        padding: 0px;
+                        spacing: 6px;
+                        LineEdit {
+                            horizontal-stretch: 1;
+                            placeholder-text: "Tempel URL gambar...";
+                            text <=> root.f_foto_url;
+                        }
+                        Button {
+                            text: "Ambil";
+                            clicked => { root.fetch-photo-url(root.f_foto_url); }
+                        }
+                    }
+
+                    HorizontalBox {
+                        padding: 0px;
+                        spacing: 6px;
+                        Button {
+                            horizontal-stretch: 1;
+                            text: root.is_editing ? "Simpan Perubahan" : "Simpan Item";
+                            clicked => { root.save-item(); }
+                        }
+                        if root.is_editing : Button {
+                            text: "Batal";
+                            clicked => { root.cancel-edit(); }
+                        }
+                    }
+                }
             }
         }
     }
@@ -412,34 +578,19 @@ export component AppWindow inherits Window {
             VerticalBox {
                 padding: 16px;
                 spacing: 10px;
-                Text {
-                    text: "Catat Terjual";
-                    color: #f3f6fb;
-                    font-size: 16px;
-                    font-weight: 700;
-                }
+                Text { text: "Catat Terjual"; color: #f3f6fb; font-size: 16px; font-weight: 700; }
                 Text {
                     text: root.sell_title + "  (sisa stok: " + root.sell_max_stok + ")";
                     color: #93a1b5;
                     font-size: 12px;
                     overflow: elide;
                 }
-                LineEdit {
-                    placeholder-text: "Jumlah terjual";
-                    text <=> root.sell_qty;
-                }
+                LineEdit { placeholder-text: "Jumlah terjual"; text <=> root.sell_qty; }
                 HorizontalBox {
                     padding: 0px;
                     spacing: 8px;
-                    Button {
-                        horizontal-stretch: 1;
-                        text: "Konfirmasi";
-                        clicked => { root.confirm-sell(); }
-                    }
-                    Button {
-                        text: "Batal";
-                        clicked => { root.close-sell(); }
-                    }
+                    Button { horizontal-stretch: 1; text: "Konfirmasi"; clicked => { root.confirm-sell(); } }
+                    Button { text: "Batal"; clicked => { root.close-sell(); } }
                 }
             }
         }
@@ -450,23 +601,20 @@ export component AppWindow inherits Window {
         width: 100%;
         height: 100%;
         background: #000000cc;
-
         TouchArea { clicked => { root.close-preview(); } }
 
         Rectangle {
-            width: min(root.width - 80px, 760px);
-            height: min(root.height - 80px, 560px);
+            width: root.width - 100px;
+            height: root.height - 100px;
             background: #1c212b;
             border-radius: 10px;
             border-width: 1px;
             border-color: #334155;
-
             TouchArea {}
 
             VerticalBox {
                 padding: 12px;
                 spacing: 10px;
-
                 HorizontalBox {
                     Text {
                         text: root.preview_title + " (" + (root.preview_index + 1) + "/" + root.preview_total + ")";
@@ -478,7 +626,6 @@ export component AppWindow inherits Window {
                     }
                     Button { text: "Tutup"; clicked => { root.close-preview(); } }
                 }
-
                 Rectangle {
                     vertical-stretch: 1;
                     background: #0f1217;
@@ -491,7 +638,6 @@ export component AppWindow inherits Window {
                         image-fit: contain;
                     }
                 }
-
                 if root.preview_total > 1 : HorizontalBox {
                     alignment: center;
                     spacing: 12px;
