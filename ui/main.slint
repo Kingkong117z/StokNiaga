@@ -1,41 +1,60 @@
-﻿import { Button, LineEdit, ListView, VerticalBox, HorizontalBox } from "std-widgets.slint";
+﻿import { Button, CheckBox, LineEdit, ListView, VerticalBox, HorizontalBox } from "std-widgets.slint";
 
 export struct ItemRow {
     id: string,
     nama: string,
     kategori: string,
     stok: int,
-    harga_jual: int,
-    untung: int,
-    foto: image,
-    has_foto: bool,
+    harga_jual_fmt: string,
+    untung_fmt: string,
+    untung_negatif: bool,
+    foto1: image,
+    foto2: image,
+    foto3: image,
+    foto_count: int,
 }
 
 export component AppWindow inherits Window {
     title: "StokNiaga";
-    min-width: 960px;
-    min-height: 620px;
+    min-width: 980px;
+    min-height: 660px;
     background: #14171d;
 
     in-out property <string> query: "";
     in property <string> status: "Siap";
-    in property <int> total_item: 0;
-    in property <int> total_stok: 0;
-    in property <int> total_untung: 0;
+    in property <string> total_item: "0";
+    in property <string> total_stok: "0";
+    in property <string> total_untung_fmt: "0";
     in property <[ItemRow]> items: [];
 
     in-out property <string> f_nama: "";
     in-out property <string> f_kategori: "Barang";
     in-out property <string> f_stok: "1";
     in-out property <string> f_modal: "0";
+    in-out property <bool> f_modal_is_total: false;
     in-out property <string> f_jual: "0";
-    in property <string> f_foto_label: "Belum ada foto";
+    in-out property <string> f_foto_url: "";
+    in property <string> f_foto_label: "0/3 foto";
+
+    in property <bool> preview_open: false;
+    in property <image> preview_image;
+    in property <string> preview_title: "";
+    in property <int> preview_index: 0;
+    in property <int> preview_total: 0;
 
     callback search-changed(string);
+    callback format-modal(string);
+    callback format-jual(string);
     callback pick-photo();
+    callback paste-photo();
+    callback fetch-photo-url(string);
+    callback clear-photos();
     callback add-item();
     callback sell-one(string);
     callback reload-data();
+    callback open-preview(string, int);
+    callback nav-preview(int);
+    callback close-preview();
 
     HorizontalBox {
         padding: 14px;
@@ -76,31 +95,61 @@ export component AppWindow inherits Window {
 
                 ListView {
                     for row in root.items : Rectangle {
-                        height: 64px;
+                        height: 68px;
                         background: transparent;
                         HorizontalBox {
                             padding-left: 12px;
                             padding-right: 12px;
-                            spacing: 10px;
+                            spacing: 8px;
 
-                            Rectangle {
+                            // Thumbnail 1..3 (klik untuk perbesar)
+                            if row.foto_count == 0 : Rectangle {
                                 width: 44px;
                                 height: 44px;
                                 border-radius: 6px;
                                 background: #262d3b;
-                                clip: true;
-                                if row.has_foto : Image {
-                                    width: 44px;
-                                    height: 44px;
-                                    source: row.foto;
-                                    image-fit: cover;
-                                }
-                                if !row.has_foto : Text {
+                                Text {
                                     text: "IMG";
                                     color: #64748b;
                                     font-size: 10px;
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
+                                }
+                            }
+                            if row.foto_count >= 1 : Rectangle {
+                                width: 44px;
+                                height: 44px;
+                                border-radius: 6px;
+                                background: #262d3b;
+                                clip: true;
+                                Image { width: 44px; height: 44px; source: row.foto1; image-fit: cover; }
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.open-preview(row.id, 0); }
+                                }
+                            }
+                            if row.foto_count >= 2 : Rectangle {
+                                width: 44px;
+                                height: 44px;
+                                border-radius: 6px;
+                                background: #262d3b;
+                                clip: true;
+                                Image { width: 44px; height: 44px; source: row.foto2; image-fit: cover; }
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.open-preview(row.id, 1); }
+                                }
+                            }
+                            if row.foto_count >= 3 : Rectangle {
+                                width: 44px;
+                                height: 44px;
+                                border-radius: 6px;
+                                background: #262d3b;
+                                clip: true;
+                                Image { width: 44px; height: 44px; source: row.foto3; image-fit: cover; }
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.open-preview(row.id, 2); }
                                 }
                             }
 
@@ -114,13 +163,13 @@ export component AppWindow inherits Window {
                                     font-weight: 600;
                                 }
                                 Text {
-                                    text: row.kategori + "  •  Stok: " + row.stok + "  •  Untung/unit: Rp " + row.untung;
-                                    color: #93a1b5;
+                                    text: row.kategori + "  •  Stok: " + row.stok + "  •  Untung/unit: Rp " + row.untung_fmt;
+                                    color: row.untung_negatif ? #f87171 : #93a1b5;
                                     font-size: 12px;
                                 }
                             }
                             Text {
-                                text: "Rp " + row.harga_jual;
+                                text: "Rp " + row.harga_jual_fmt;
                                 color: #6ee7b7;
                                 font-size: 14px;
                                 font-weight: 700;
@@ -145,7 +194,7 @@ export component AppWindow inherits Window {
 
         // Panel Kanan: Ringkasan & Input Cepat
         Rectangle {
-            width: 300px;
+            width: 320px;
             background: #1c212b;
             border-radius: 8px;
             border-width: 1px;
@@ -153,12 +202,12 @@ export component AppWindow inherits Window {
 
             VerticalBox {
                 padding: 14px;
-                spacing: 8px;
+                spacing: 6px;
 
                 Text { text: "Ringkasan"; color: #f3f6fb; font-size: 16px; font-weight: 700; }
                 Text { text: "Total Item: " + root.total_item; color: #cbd5e1; }
                 Text { text: "Total Stok: " + root.total_stok; color: #cbd5e1; }
-                Text { text: "Estimasi Untung: Rp " + root.total_untung; color: #6ee7b7; font-weight: 700; }
+                Text { text: "Estimasi Untung: Rp " + root.total_untung_fmt; color: #6ee7b7; font-weight: 700; }
 
                 Rectangle { height: 1px; background: #2c3444; }
 
@@ -174,23 +223,40 @@ export component AppWindow inherits Window {
                 LineEdit { placeholder-text: "1"; text <=> root.f_stok; }
 
                 Text { text: "Harga Modal (Rp)"; color: #93a1b5; font-size: 11px; }
-                LineEdit { placeholder-text: "0"; text <=> root.f_modal; }
+                LineEdit {
+                    placeholder-text: "0";
+                    text <=> root.f_modal;
+                    edited(t) => { root.format-modal(t); }
+                }
+                CheckBox {
+                    text: "Modal = total semua stok";
+                    checked <=> root.f_modal_is_total;
+                }
 
                 Text { text: "Harga Jual (Rp)"; color: #93a1b5; font-size: 11px; }
-                LineEdit { placeholder-text: "0"; text <=> root.f_jual; }
+                LineEdit {
+                    placeholder-text: "0";
+                    text <=> root.f_jual;
+                    edited(t) => { root.format-jual(t); }
+                }
 
+                Text { text: "Foto Barang (maks. 3): " + root.f_foto_label; color: #93a1b5; font-size: 11px; }
                 HorizontalBox {
-                    spacing: 8px;
-                    Button {
-                        text: "Pilih Foto";
-                        clicked => { root.pick-photo(); }
-                    }
-                    Text {
-                        text: root.f_foto_label;
-                        color: #93a1b5;
-                        font-size: 11px;
-                        vertical-alignment: center;
+                    spacing: 6px;
+                    Button { text: "Upload"; clicked => { root.pick-photo(); } }
+                    Button { text: "Paste"; clicked => { root.paste-photo(); } }
+                    Button { text: "Reset"; clicked => { root.clear-photos(); } }
+                }
+                HorizontalBox {
+                    spacing: 6px;
+                    LineEdit {
                         horizontal-stretch: 1;
+                        placeholder-text: "Tempel URL gambar...";
+                        text <=> root.f_foto_url;
+                    }
+                    Button {
+                        text: "Ambil";
+                        clicked => { root.fetch-photo-url(root.f_foto_url); }
                     }
                 }
 
@@ -200,6 +266,63 @@ export component AppWindow inherits Window {
                 }
 
                 Rectangle { vertical-stretch: 1; }
+            }
+        }
+    }
+
+    // Overlay Preview Gambar Besar
+    if root.preview_open : Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #000000cc;
+
+        TouchArea { clicked => { root.close-preview(); } }
+
+        Rectangle {
+            width: min(root.width - 80px, 760px);
+            height: min(root.height - 80px, 560px);
+            background: #1c212b;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: #334155;
+
+            TouchArea {} // cegah klik tembus
+
+            VerticalBox {
+                padding: 12px;
+                spacing: 10px;
+
+                HorizontalBox {
+                    Text {
+                        text: root.preview_title + " (" + (root.preview_index + 1) + "/" + root.preview_total + ")";
+                        color: #f3f6fb;
+                        font-size: 15px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Button { text: "Tutup"; clicked => { root.close-preview(); } }
+                }
+
+                Rectangle {
+                    vertical-stretch: 1;
+                    background: #0f1217;
+                    border-radius: 6px;
+                    clip: true;
+                    Image {
+                        width: 100%;
+                        height: 100%;
+                        source: root.preview_image;
+                        image-fit: contain;
+                    }
+                }
+
+                if root.preview_total > 1 : HorizontalBox {
+                    alignment: center;
+                    spacing: 12px;
+                    Button { text: "< Sebelumnya"; clicked => { root.nav-preview(-1); } }
+                    Button { text: "Berikutnya >"; clicked => { root.nav-preview(1); } }
+                }
             }
         }
     }

@@ -8,6 +8,9 @@ slint = "1.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rfd = "0.15"
+arboard = "3.4"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+ureq = "2.10"
 
 [build-dependencies]
 slint-build = "1.9"
