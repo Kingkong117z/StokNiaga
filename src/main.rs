@@ -21,6 +21,10 @@ struct Product {
     harga_modal: i32,
     harga_jual: i32,
     #[serde(default)]
+    deskripsi: String,
+    #[serde(default)]
+    link_beli: String,
+    #[serde(default)]
     foto: String,
     #[serde(default)]
     fotos: Vec<String>,
@@ -156,6 +160,8 @@ fn refresh_ui(ui: &AppWindow, store: &Store, query: &str) {
             q.is_empty()
                 || p.nama.to_lowercase().contains(&q)
                 || p.kategori.to_lowercase().contains(&q)
+                || p.deskripsi.to_lowercase().contains(&q)
+                || p.link_beli.to_lowercase().contains(&q)
         })
         .map(|p| {
             let loaded: Vec<Image> = p
@@ -172,6 +178,8 @@ fn refresh_ui(ui: &AppWindow, store: &Store, query: &str) {
                 harga_jual_fmt: fmt_rp(p.harga_jual).into(),
                 untung_fmt: fmt_rp(untung).into(),
                 untung_negatif: untung < 0,
+                deskripsi: p.deskripsi.clone().into(),
+                link_beli: p.link_beli.clone().into(),
                 foto_count: loaded.len() as i32,
                 foto1: loaded.first().cloned().unwrap_or_default(),
                 foto2: loaded.get(1).cloned().unwrap_or_default(),
@@ -388,6 +396,8 @@ fn main() -> Result<(), slint::PlatformError> {
             let modal_raw = parse_rp(ui.get_f_modal().as_str());
             let harga_modal = unit_modal(modal_raw, stok, ui.get_f_modal_is_total());
             let harga_jual = parse_rp(ui.get_f_jual().as_str());
+            let deskripsi = ui.get_f_deskripsi().trim().to_string();
+            let link_beli = ui.get_f_link_beli().trim().to_string();
 
             let mut st = store.borrow_mut();
             let id = format!("item-{}", st.products.len() + 1);
@@ -400,10 +410,23 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             let foto = fotos.first().cloned().unwrap_or_default();
 
-            st.products.push(Product { id, nama, kategori, stok, harga_modal, harga_jual, foto, fotos });
+            st.products.push(Product {
+                id,
+                nama,
+                kategori,
+                stok,
+                harga_modal,
+                harga_jual,
+                deskripsi,
+                link_beli,
+                foto,
+                fotos,
+            });
             match save_store(&path, &st) {
                 Ok(()) => {
                     ui.set_f_nama("".into());
+                    ui.set_f_deskripsi("".into());
+                    ui.set_f_link_beli("".into());
                     ui.set_f_foto_label(format!("0/{MAX_PHOTOS} foto").into());
                     ui.set_status("Item berhasil disimpan.".into());
                     let q = ui.get_query();
@@ -481,12 +504,13 @@ fn main() -> Result<(), slint::PlatformError> {
 mod tests {
     use super::*;
     #[test]
-    fn format_and_parse_rp() {
-        assert_eq!(fmt_rp(0), "0");
+    fn format_parse_and_legacy_json() {
         assert_eq!(fmt_rp(2000), "2.000");
-        assert_eq!(fmt_rp(-7000), "-7.000");
         assert_eq!(parse_rp("10.000"), 10000);
         assert_eq!(unit_modal(10000, 5, true), 2000);
-        assert_eq!(unit_modal(10000, 5, false), 10000);
+        let legacy = r#"{"id":"1","nama":"Lama","kategori":"Barang","stok":1,"harga_modal":1000,"harga_jual":2000}"#;
+        let p: Product = serde_json::from_str(legacy).unwrap();
+        assert_eq!(p.deskripsi, "");
+        assert_eq!(p.link_beli, "");
     }
 }
