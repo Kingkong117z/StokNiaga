@@ -1,8 +1,10 @@
-﻿use serde::{Deserialize, Serialize};
-use slint::{ModelRc, VecModel};
+﻿#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use serde::{Deserialize, Serialize};
+use slint::{Image, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 slint::include_modules!();
@@ -15,6 +17,8 @@ struct Product {
     stok: i32,
     harga_modal: i32,
     harga_jual: i32,
+    #[serde(default)]
+    foto: String,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -23,22 +27,25 @@ struct Store {
     total_untung_terjual: i32,
 }
 
-fn store_path() -> PathBuf {
-    let base = std::env::current_exe()
+fn app_dir() -> PathBuf {
+    std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.to_path_buf()))
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join("data").join("stokniaga.json")
+        .unwrap_or_else(|| PathBuf::from("."))
 }
 
-fn load_store(path: &PathBuf) -> Store {
+fn store_path() -> PathBuf {
+    app_dir().join("data").join("stokniaga.json")
+}
+
+fn load_store(path: &Path) -> Store {
     let Ok(raw) = fs::read_to_string(path) else {
         return Store::default();
     };
     serde_json::from_str(&raw).unwrap_or_default()
 }
 
-fn save_store(path: &PathBuf, store: &Store) -> Result<(), String> {
+fn save_store(path: &Path, store: &Store) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("Gagal buat folder data: {e}"))?;
     }
@@ -46,7 +53,22 @@ fn save_store(path: &PathBuf, store: &Store) -> Result<(), String> {
     fs::write(path, json).map_err(|e| format!("Gagal simpan file: {e}"))
 }
 
+fn copy_photo(src: &Path, id: &str) -> Result<String, String> {
+    let ext = src
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("png")
+        .to_lowercase();
+    let dir = app_dir().join("images");
+    fs::create_dir_all(&dir).map_err(|e| format!("Gagal buat folder images: {e}"))?;
+    let rel = format!("images/{id}.{ext}");
+    let dst = app_dir().join(&rel);
+    fs::copy(src, &dst).map_err(|e| format!("Gagal salin foto: {e}"))?;
+    Ok(rel)
+}
+
 fn refresh_ui(ui: &AppWindow, store: &Store, query: &str) {
+    let base = app_dir();
     let q = query.trim().to_lowercase();
     let rows: Vec<ItemRow> = store
         .products
@@ -56,13 +78,23 @@ fn refresh_ui(ui: &AppWindow, store: &Store, query: &str) {
                 || p.nama.to_lowercase().contains(&q)
                 || p.kategori.to_lowercase().contains(&q)
         })
-        .map(|p| ItemRow {
-            id: p.id.clone().into(),
-            nama: p.nama.clone().into(),
-            kategori: p.kategori.clone().into(),
-            stok: p.stok,
-            harga_jual: p.harga_jual,
-            untung: p.harga_jual - p.harga_modal,
+        .map(|p| {
+            let loaded = if p.foto.is_empty() {
+                None
+            } else {
+                Image::load_from_path(&base.join(&p.foto)).ok()
+            };
+            let has_foto = loaded.is_some();
+            ItemRow {
+                id: p.id.clone().into(),
+                nama: p.nama.clone().into(),
+                kategori: p.kategori.clone().into(),
+                stok: p.stok,
+                harga_jual: p.harga_jual,
+                untung: p.harga_jual - p.harga_modal,
+                foto: loaded.unwrap_or_default(),
+                has_foto,
+            }
         })
         .collect();
 
@@ -88,6 +120,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
     let path = store_path();
     let store = Rc::new(RefCell::new(load_store(&path)));
+    let picked_photo: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
 
     refresh_ui(&ui, &store.borrow(), "");
     ui.set_status(format!("Data: {}", path.display()).into());
@@ -99,6 +132,27 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_search_changed(move |q| {
             if let Some(ui) = ui_w.upgrade() {
                 refresh_ui(&ui, &store.borrow(), q.as_str());
+            }
+        });
+    }
+
+    // Pilih foto
+    {
+        let ui_w = ui.as_weak();
+        let picked_photo = picked_photo.clone();
+        ui.on_pick_photo(move || {
+            let Some(ui) = ui_w.upgrade() else { return; };
+            if let Some(file) = rfd::FileDialog::new()
+                .add_filter("Gambar", &["png", "jpg", "jpeg", "webp"])
+                .pick_file()
+            {
+                let name = file
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("foto")
+                    .to_string();
+                *picked_photo.borrow_mut() = Some(file);
+                ui.set_f_foto_label(name.into());
             }
         });
     }
@@ -123,6 +177,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_w = ui.as_weak();
         let store = store.clone();
         let path = path.clone();
+        let picked_photo = picked_photo.clone();
         ui.on_add_item(move || {
             let Some(ui) = ui_w.upgrade() else { return; };
             let nama = ui.get_f_nama().trim().to_string();
@@ -140,10 +195,23 @@ fn main() -> Result<(), slint::PlatformError> {
 
             let mut st = store.borrow_mut();
             let id = format!("item-{}", st.products.len() + 1);
-            st.products.push(Product { id, nama, kategori, stok, harga_modal, harga_jual });
+            let foto = if let Some(src) = picked_photo.borrow_mut().take() {
+                match copy_photo(&src, &id) {
+                    Ok(rel) => rel,
+                    Err(e) => {
+                        ui.set_status(e.into());
+                        String::new()
+                    }
+                }
+            } else {
+                String::new()
+            };
+
+            st.products.push(Product { id, nama, kategori, stok, harga_modal, harga_jual, foto });
             match save_store(&path, &st) {
                 Ok(()) => {
                     ui.set_f_nama("".into());
+                    ui.set_f_foto_label("Belum ada foto".into());
                     ui.set_status("Item berhasil disimpan.".into());
                     let q = ui.get_query();
                     refresh_ui(&ui, &st, q.as_str());
@@ -188,6 +256,7 @@ mod tests {
                 stok: 2,
                 harga_modal: 10000,
                 harga_jual: 12000,
+                foto: String::new(),
             }],
             total_untung_terjual: 0,
         };
