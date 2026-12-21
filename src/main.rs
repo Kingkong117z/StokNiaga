@@ -221,7 +221,7 @@ fn empty_item_row() -> ItemRow {
         untung_fmt: "0".into(), untung_negatif: false,
         deskripsi: "".into(), link_beli: "".into(),
         created_at: "-".into(), updated_at: "-".into(),
-        foto1: Image::default(), foto_count: 0, is_editing: false,
+        foto1: Image::default(), foto_count: 0, is_editing: false, is_digital: false,
     }
 }
 
@@ -303,6 +303,7 @@ fn refresh_ui(ui: &AppWindow, store: &Store, editing_id: Option<&str>) {
                 foto1: first_img,
                 foto_count: fotos.len() as i32,
                 is_editing: editing_id == Some(p.id.as_str()),
+                is_digital: is_digital_category(&p.kategori),
             }
         })
         .collect();
@@ -942,3 +943,4 @@ mod tests {
         assert_eq!(st.total_untung_terjual, 2000);
     }
 }
+

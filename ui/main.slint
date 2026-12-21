@@ -16,6 +16,7 @@ export struct ItemRow {
     foto1: image,
     foto_count: int,
     is_editing: bool,
+    is_digital: bool,
 }
 
 export struct GridRow {
@@ -42,7 +43,7 @@ component ProductCard inherits Rectangle {
     callback wa-click(string);
     callback preview-click(string, int);
 
-    height: 350px;
+    height: root.item.is_digital ? 200px : 350px;
     background: root.item.is_editing ? #1e293b : #1c212b;
     border-radius: 10px;
     border-width: root.item.is_editing ? 2px : 1px;
@@ -53,8 +54,24 @@ component ProductCard inherits Rectangle {
         padding: 10px;
         spacing: 5px;
 
-        // Area Foto (contain = tidak gepeng & tidak terpotong)
-        Rectangle {
+        // Badge edit khusus item digital (karena tidak ada area foto)
+        if root.item.is_digital && root.item.is_editing : Rectangle {
+            width: 96px;
+            height: 20px;
+            border-radius: 4px;
+            background: #0284c7;
+            Text {
+                text: "SEDANG DIEDIT";
+                color: #ffffff;
+                font-size: 9px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        // Area Foto (hanya untuk barang fisik)
+        if !root.item.is_digital : Rectangle {
             height: 155px;
             border-radius: 8px;
             background: #0f1217;
@@ -307,7 +324,7 @@ export component AppWindow inherits Window {
                 ListView {
                     vertical-stretch: 1;
                     for gr in root.grid_rows : HorizontalBox {
-                        height: 360px;
+                        height: root.active_tab == 1 ? 210px : 360px;
                         padding-top: 0px;
                         padding-left: 0px;
                         padding-right: 4px;
@@ -519,25 +536,29 @@ export component AppWindow inherits Window {
                         text <=> root.f_link_beli;
                     }
 
-                    Text { text: "Foto Barang (maks. 3, auto-kompres): " + root.f_foto_label; color: #93a1b5; font-size: 10px; }
-                    HorizontalBox {
+                    if root.active_tab != 1 : VerticalBox {
                         padding: 0px;
-                        spacing: 6px;
-                        Button { text: "Upload"; clicked => { root.pick-photo(); } }
-                        Button { text: "Paste"; clicked => { root.paste-photo(); } }
-                        Button { text: "Reset"; clicked => { root.clear-photos(); } }
-                    }
-                    HorizontalBox {
-                        padding: 0px;
-                        spacing: 6px;
-                        LineEdit {
-                            horizontal-stretch: 1;
-                            placeholder-text: "Tempel URL gambar...";
-                            text <=> root.f_foto_url;
+                        spacing: 5px;
+                        Text { text: "Foto Barang (maks. 3, auto-kompres): " + root.f_foto_label; color: #93a1b5; font-size: 10px; }
+                        HorizontalBox {
+                            padding: 0px;
+                            spacing: 6px;
+                            Button { text: "Upload"; clicked => { root.pick-photo(); } }
+                            Button { text: "Paste"; clicked => { root.paste-photo(); } }
+                            Button { text: "Reset"; clicked => { root.clear-photos(); } }
                         }
-                        Button {
-                            text: "Ambil";
-                            clicked => { root.fetch-photo-url(root.f_foto_url); }
+                        HorizontalBox {
+                            padding: 0px;
+                            spacing: 6px;
+                            LineEdit {
+                                horizontal-stretch: 1;
+                                placeholder-text: "Tempel URL gambar...";
+                                text <=> root.f_foto_url;
+                            }
+                            Button {
+                                text: "Ambil";
+                                clicked => { root.fetch-photo-url(root.f_foto_url); }
+                            }
                         }
                     }
 
@@ -648,3 +669,4 @@ export component AppWindow inherits Window {
         }
     }
 }
+
