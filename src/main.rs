@@ -1,11 +1,12 @@
-﻿#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
 use image::DynamicImage;
 use serde::{Deserialize, Serialize};
-use slint::{Image, ModelRc, VecModel};
+use slint::{Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{BufWriter, Read};
 use std::path::{Path, PathBuf};
@@ -69,7 +70,7 @@ struct SaleRecord {
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct Store {
     products: Vec<Product>,
-    total_untung_terjual: i32,
+    total_untung_terjual: i64,
     #[serde(default)]
     sales: Vec<SaleRecord>,
 }
@@ -125,9 +126,10 @@ fn date_key_of(epoch_secs: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-fn fmt_rp(n: i32) -> String {
+fn fmt_rp(n: impl Into<i64>) -> String {
+    let n: i64 = n.into();
     let neg = n < 0;
-    let digits = (n as i64).abs().to_string();
+    let digits = n.unsigned_abs().to_string();
     let mut out = String::new();
     for (i, ch) in digits.chars().rev().enumerate() {
         if i > 0 && i % 3 == 0 { out.push('.'); }
@@ -161,7 +163,11 @@ fn load_store(path: &Path) -> Store {
     let Ok(raw) = fs::read_to_string(path) else {
         return Store::default();
     };
-    serde_json::from_str(&raw).unwrap_or_default()
+    serde_json::from_str(raw.trim_start_matches('\u{feff}')).unwrap_or_else(|_| {
+        // jangan sampai data rusak tertimpa data kosong
+        let _ = fs::copy(path, path.with_extension(format!("rusak-{}.json", now_epoch())));
+        Store::default()
+    })
 }
 
 fn save_store(path: &Path, store: &Store) -> Result<(), String> {
@@ -169,7 +175,8 @@ fn save_store(path: &Path, store: &Store) -> Result<(), String> {
         fs::create_dir_all(parent).map_err(|e| format!("Gagal buat folder data: {e}"))?;
     }
     let json = serde_json::to_string_pretty(store).map_err(|e| format!("Gagal serialize: {e}"))?;
-    fs::write(path, json).map_err(|e| format!("Gagal simpan file: {e}"))
+    let tmp = path.with_extension("tmp");
+    fs::write(&tmp, json).and_then(|_| fs::rename(&tmp, path)).map_err(|e| format!("Gagal simpan file: {e}"))
 }
 
 // Kompres gambar: resize jika > 1024px dan simpan sebagai JPEG kualitas 82
@@ -212,6 +219,25 @@ fn save_pending_photo(photo: PendingPhoto, id: &str, idx: usize) -> Result<Strin
             Ok(rel)
         }
     }
+}
+
+thread_local!(static THUMBS: RefCell<HashMap<String, Image>> = RefCell::default());
+
+// nama file foto unik (timestamp), jadi aman di-cache per path
+fn thumb(rel: &str) -> Image {
+    THUMBS.with(|c| {
+        if let Some(i) = c.borrow().get(rel) { return i.clone(); }
+        let Ok(img) = image::open(app_dir().join(rel)) else { return Image::default() };
+        let t = img.thumbnail(420, 420).into_rgba8();
+        let out = Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(t.as_raw(), t.width(), t.height()));
+        c.borrow_mut().insert(rel.to_string(), out.clone());
+        out
+    })
+}
+
+fn confirm(msg: &str) -> bool {
+    rfd::MessageDialog::new().set_title("StokNiaga").set_description(msg)
+        .set_buttons(rfd::MessageButtons::YesNo).show() == rfd::MessageDialogResult::Yes
 }
 
 fn empty_item_row() -> ItemRow {
@@ -264,7 +290,6 @@ fn format_wa_text(p: &Product) -> String {
 }
 
 fn refresh_ui(ui: &AppWindow, store: &Store, editing_id: Option<&str>) {
-    let base = app_dir();
     let tab = ui.get_active_tab();
     let q = ui.get_query().trim().to_lowercase();
 
@@ -284,7 +309,7 @@ fn refresh_ui(ui: &AppWindow, store: &Store, editing_id: Option<&str>) {
             let fotos = p.all_fotos();
             let first_img = fotos
                 .first()
-                .and_then(|rel| Image::load_from_path(&base.join(rel)).ok())
+                .map(|rel| thumb(rel))
                 .unwrap_or_default();
             let untung = p.harga_jual - p.harga_modal;
             ItemRow {
@@ -325,18 +350,18 @@ fn refresh_ui(ui: &AppWindow, store: &Store, editing_id: Option<&str>) {
     let to = ui.get_hist_to();
     let hq = ui.get_hist_query();
 
-    let mut filtered_qty = 0i32;
-    let mut filtered_omzet = 0i32;
-    let mut filtered_untung = 0i32;
+    let mut filtered_qty = 0i64;
+    let mut filtered_omzet = 0i64;
+    let mut filtered_untung = 0i64;
     let sale_rows: Vec<SaleRow> = store
         .sales
         .iter()
         .rev()
         .filter(|s| sale_matches_filter(s, period.as_str(), from.as_str(), to.as_str(), hq.as_str(), now_sec))
         .map(|s| {
-            filtered_qty += s.qty;
-            filtered_omzet += s.omzet;
-            filtered_untung += s.untung;
+            filtered_qty += i64::from(s.qty);
+            filtered_omzet += i64::from(s.omzet);
+            filtered_untung += i64::from(s.untung);
             SaleRow {
                 id: s.id.clone().into(),
                 item_nama: s.item_nama.clone().into(),
@@ -362,6 +387,8 @@ fn refresh_ui(ui: &AppWindow, store: &Store, editing_id: Option<&str>) {
         )
         .into(),
     );
+    let low = store.products.iter().filter(|p| !is_digital_category(&p.kategori) && p.stok <= 3).count();
+    ui.set_stok_menipis(low as i32);
     ui.set_total_item(fmt_rp(store.products.len() as i32).into());
     ui.set_total_stok(fmt_rp(total_stok).into());
     ui.set_total_untung_fmt(fmt_rp(store.total_untung_terjual).into());
@@ -376,8 +403,8 @@ fn sell_qty_item(store: &mut Store, id: &str, qty: i32) -> Result<i32, String> {
     if qty > p.stok { return Err(format!("Stok tidak cukup (tersisa {}).", p.stok)); }
     let now_sec = now_epoch();
     let now_str = now_wib();
-    let omzet = p.harga_jual * qty;
-    let untung = (p.harga_jual - p.harga_modal) * qty;
+    let omzet = p.harga_jual.saturating_mul(qty);
+    let untung = (p.harga_jual - p.harga_modal).saturating_mul(qty);
     p.stok -= qty;
     p.updated_at = now_str.clone();
     let rec = SaleRecord {
@@ -393,7 +420,7 @@ fn sell_qty_item(store: &mut Store, id: &str, qty: i32) -> Result<i32, String> {
         date_key: date_key_of(now_sec),
     };
     store.sales.push(rec);
-    store.total_untung_terjual += untung;
+    store.total_untung_terjual += i64::from(untung);
     Ok(qty)
 }
 
@@ -450,6 +477,9 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_switch_tab(move |t| {
             if let Some(ui) = ui_w.upgrade() {
                 ui.set_active_tab(t);
+                if !ui.get_is_editing() && t != 2 {
+                    ui.set_f_kategori(if t == 1 { "Pulsa".into() } else { "Barang".into() });
+                }
                 refresh_ui(&ui, &store.borrow(), editing_id.borrow().as_deref());
             }
         });
@@ -518,9 +548,10 @@ fn main() -> Result<(), slint::PlatformError> {
         let editing_id = editing_id.clone();
         ui.on_delete_sale(move |sid| {
             if let Some(ui) = ui_w.upgrade() {
+                if !confirm("Hapus riwayat penjualan ini? Stok tidak dikembalikan.") { return; }
                 let mut st = store.borrow_mut();
                 st.sales.retain(|s| s.id != sid.as_str());
-                st.total_untung_terjual = st.sales.iter().map(|s| s.untung).sum();
+                st.total_untung_terjual = st.sales.iter().map(|s| i64::from(s.untung)).sum();
                 let _ = save_store(&path, &st);
                 refresh_ui(&ui, &st, editing_id.borrow().as_deref());
                 ui.set_status("1 riwayat penjualan dihapus.".into());
@@ -541,11 +572,13 @@ fn main() -> Result<(), slint::PlatformError> {
                 let f = ui.get_hist_from();
                 let t = ui.get_hist_to();
                 let q = ui.get_hist_query();
+                let n = store.borrow().sales.iter().filter(|s| sale_matches_filter(s, p.as_str(), f.as_str(), t.as_str(), q.as_str(), now_sec)).count();
+                if n == 0 || !confirm(&format!("Hapus {n} riwayat penjualan? Tidak bisa dibatalkan.")) { return; }
                 let mut st = store.borrow_mut();
                 let before = st.sales.len();
                 st.sales.retain(|s| !sale_matches_filter(s, p.as_str(), f.as_str(), t.as_str(), q.as_str(), now_sec));
                 let removed = before - st.sales.len();
-                st.total_untung_terjual = st.sales.iter().map(|s| s.untung).sum();
+                st.total_untung_terjual = st.sales.iter().map(|s| i64::from(s.untung)).sum();
                 let _ = save_store(&path, &st);
                 refresh_ui(&ui, &st, editing_id.borrow().as_deref());
                 ui.set_status(format!("{removed} riwayat terfilter dihapus.").into());
@@ -606,6 +639,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
                 }) {
                     Ok(restored) => {
+                        if !confirm("Ganti semua data saat ini dengan isi backup?") { return; }
                         let _ = save_store(&path, &restored);
                         *store.borrow_mut() = restored;
                         reset_form(&ui, &editing_id, &pending);
@@ -671,7 +705,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_status("URL harus diawali http:// atau https://".into());
                 return;
             }
-            match ureq::get(u).call() {
+            match ureq::get(u).timeout(std::time::Duration::from_secs(10)).call() {
                 Ok(resp) => {
                     let mut bytes = Vec::new();
                     if resp.into_reader().take(12 * 1024 * 1024).read_to_end(&mut bytes).is_ok() && !bytes.is_empty() {
@@ -843,6 +877,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_sell_title(p.nama.clone().into());
                 ui.set_sell_max_stok(p.stok);
                 ui.set_sell_qty("1".into());
+                ui.set_status("".into());
                 ui.set_sell_open(true);
             }
         });
