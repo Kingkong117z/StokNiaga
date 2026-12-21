@@ -376,6 +376,7 @@ fn refresh_ui(ui: &AppWindow, store: &Store, editing_id: Option<&str>) {
 
     let total_stok: i32 = store.products.iter().map(|p| p.stok).sum();
     ui.set_grid_rows(ModelRc::from(Rc::new(VecModel::from(grid_rows))));
+    ui.set_digital_rows(ModelRc::from(Rc::new(VecModel::from(items))));
     ui.set_sale_rows(ModelRc::from(Rc::new(VecModel::from(sale_rows.clone()))));
     ui.set_hist_summary(
         format!(

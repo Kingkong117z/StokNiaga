@@ -91,6 +91,7 @@ component ProductCard inherits Rectangle {
             if item.foto_count > 0 : Image { width: 100%; height: 100%; source: item.foto1; image-fit: contain; }
             if item.foto_count > 0 : TouchArea { mouse-cursor: pointer; clicked => { root.preview-click(item.id, 0); } }
         }
+        if !item.is_digital : T { text: "Foto: " + item.foto_count; color: C.mute; font-size: 11px; }
         T { text: item.nama; font-size: 14px; font-weight: 700; }
         T { text: item.kategori; color: C.mute; font-size: 11px; }
         T { text: "Rp " + item.harga_jual_fmt; font-size: 18px; font-weight: 700; }
@@ -104,6 +105,26 @@ component ProductCard inherits Rectangle {
             Btn { text: "Edit"; clicked => { root.edit-click(item.id); } }
             Btn { text: "WA"; clicked => { root.wa-click(item.id); } }
         }
+    }
+}
+component DigitalProductRow inherits Rectangle {
+    in property <ItemRow> item;
+    callback sell-click(string); callback edit-click(string); callback wa-click(string);
+    height: 82px; background: C.card; border-radius: 12px;
+    border-width: item.is_editing ? 2px : 1px; border-color: item.is_editing ? C.accent : C.line;
+    HorizontalLayout { padding: 10px; spacing: 10px;
+        VerticalLayout { horizontal-stretch: 1;
+            T { text: item.nama; font-size: 14px; font-weight: 700; }
+            T { text: item.kategori; color: C.mute; font-size: 11px; }
+            if item.deskripsi != "" : T { text: item.deskripsi; color: C.mute; font-size: 11px; }
+        }
+        VerticalLayout {
+            T { text: "Rp " + item.harga_jual_fmt; font-weight: 700; }
+            T { text: item.stok == 0 ? "Habis" : "Stok " + item.stok; color: item.stok == 0 ? C.bad : item.stok <= 3 ? C.warn : C.mute; }
+        }
+        Btn { primary: true; text: "Jual"; enabled: item.stok > 0; clicked => { root.sell-click(item.id); } }
+        Btn { text: "Edit"; clicked => { root.edit-click(item.id); } }
+        Btn { text: "WA"; clicked => { root.wa-click(item.id); } }
     }
 }
 
@@ -122,6 +143,7 @@ export component AppWindow inherits Window {
     in property <string> total_stok: "0";
     in property <string> total_untung_fmt: "0";
     in property <[GridRow]> grid_rows: [];
+    in property <[ItemRow]> digital_rows: [];
 
     // Riwayat Pemasukan
     in-out property <string> hist_period: "all";
@@ -212,9 +234,16 @@ export component AppWindow inherits Window {
             }
             if active_tab != 2 : Field { hint: "Cari nama, kategori, atau spesifikasi"; text <=> root.query; edited(t) => { root.search-changed(t); } }
             if active_tab != 2 && grid_rows.length == 0 : T { text: query == "" ? "Belum ada item. Klik Tambah item untuk mulai." : "Tidak ada item yang cocok."; color: C.mute; horizontal-alignment: center; }
-            if active_tab != 2 : ListView { vertical-stretch: 1;
+            if active_tab == 1 : ListView { vertical-stretch: 1; spacing: 8px;
+                for item in root.digital_rows : DigitalProductRow {
+                    item: item;
+                    sell-click(id) => { root.open-sell(id); } edit-click(id) => { root.start-edit(id); }
+                    wa-click(id) => { root.copy-wa(id); }
+                }
+            }
+            if active_tab == 0 : ListView { vertical-stretch: 1;
                 for gr in root.grid_rows : Rectangle {
-                    height: active_tab == 1 ? 160px : 308px;
+                    height: 308px;
                     HorizontalLayout { padding-bottom: 10px; padding-right: 10px; spacing: 10px;
                         for c[i] in [gr.c0, gr.c1, gr.c2] : Rectangle { horizontal-stretch: 1; preferred-width: 0px;
                             if i < gr.count : ProductCard { width: 100%; height: 100%; item: c;
