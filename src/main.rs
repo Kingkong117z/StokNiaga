@@ -18,6 +18,10 @@ slint::include_modules!();
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const GITHUB_RELEASE_API: &str = "https://api.github.com/repos/Kingkong117z/StokNiaga/releases/latest";
 
+const MAX_PHOTOS: usize = 3;
+const MAX_IMG_DIM: u32 = 1024;
+const JPEG_QUALITY: u8 = 82;
+
 fn parse_ver(v: &str) -> (u32, u32, u32) {
     let clean = v.trim().trim_start_matches('v').trim_start_matches('V');
     let mut it = clean.split('.').map(|s| s.parse::<u32>().unwrap_or(0));
@@ -66,7 +70,6 @@ fn download_and_restart_update(url: &str) -> Result<(), String> {
         .map_err(|e| format!("Gagal simpan update: {e}"))?;
     drop(file);
 
-    let exe_name = exe_path.file_name().unwrap_or_default().to_string_lossy();
     let bat = format!(
         "@echo off\r\n\
          timeout /t 2 /nobreak >nul\r\n\
@@ -79,7 +82,6 @@ fn download_and_restart_update(url: &str) -> Result<(), String> {
     );
     fs::write(&bat_path, bat).map_err(|e| format!("Gagal buat script update: {e}"))?;
 
-    let _ = exe_name;
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
@@ -91,9 +93,6 @@ fn download_and_restart_update(url: &str) -> Result<(), String> {
     }
     Ok(())
 }
-const MAX_PHOTOS: usize = 3;
-const MAX_IMG_DIM: u32 = 1024;
-const JPEG_QUALITY: u8 = 82;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Product {
@@ -240,7 +239,6 @@ fn load_store(path: &Path) -> Store {
         return Store::default();
     };
     serde_json::from_str(raw.trim_start_matches('\u{feff}')).unwrap_or_else(|_| {
-        // jangan sampai data rusak tertimpa data kosong
         let _ = fs::copy(path, path.with_extension(format!("rusak-{}.json", now_epoch())));
         Store::default()
     })
@@ -255,7 +253,6 @@ fn save_store(path: &Path, store: &Store) -> Result<(), String> {
     fs::write(&tmp, json).and_then(|_| fs::rename(&tmp, path)).map_err(|e| format!("Gagal simpan file: {e}"))
 }
 
-// Kompres gambar: resize jika > 1024px dan simpan sebagai JPEG kualitas 82
 fn write_compressed_jpeg(img: DynamicImage, dst: &Path) -> Result<(), String> {
     let resized = if img.width() > MAX_IMG_DIM || img.height() > MAX_IMG_DIM {
         img.resize(MAX_IMG_DIM, MAX_IMG_DIM, FilterType::Triangle)
@@ -299,7 +296,6 @@ fn save_pending_photo(photo: PendingPhoto, id: &str, idx: usize) -> Result<Strin
 
 thread_local!(static THUMBS: RefCell<HashMap<String, Image>> = RefCell::default());
 
-// nama file foto unik (timestamp), jadi aman di-cache per path
 fn thumb(rel: &str) -> Image {
     THUMBS.with(|c| {
         if let Some(i) = c.borrow().get(rel) { return i.clone(); }
@@ -314,6 +310,11 @@ fn thumb(rel: &str) -> Image {
 fn confirm(msg: &str) -> bool {
     rfd::MessageDialog::new().set_title("StokNiaga").set_description(msg)
         .set_buttons(rfd::MessageButtons::YesNo).show() == rfd::MessageDialogResult::Yes
+}
+
+fn info_dialog(msg: &str) {
+    rfd::MessageDialog::new().set_title("StokNiaga").set_description(msg)
+        .set_buttons(rfd::MessageButtons::Ok).show();
 }
 
 fn empty_item_row() -> ItemRow {
@@ -349,11 +350,14 @@ fn sale_matches_filter(s: &SaleRecord, period: &str, from: &str, to: &str, query
 }
 
 fn format_wa_text(p: &Product) -> String {
+    let digital = is_digital_category(&p.kategori);
     let mut lines = vec![
         format!("*{}*", p.nama),
         format!("Kategori: {}", p.kategori),
         format!("Harga: Rp {}", fmt_rp(p.harga_jual)),
-        if is_digital_category(&p.kategori) {
+        if digital && p.stok == 0 {
+            "Stok: Tidak terbatas".to_string()
+        } else if digital {
             "Status: Produk Digital Tersedia".to_string()
         } else {
             format!("Stok: {}", p.stok)
@@ -409,17 +413,20 @@ fn refresh_ui(ui: &AppWindow, store: &Store, editing_id: Option<&str>) {
         })
         .collect();
 
+    // Barang fisik: 5 item per baris, Produk digital: 3 item per baris
+    let cols = if tab == 1 { 3 } else { 5 };
     let grid_rows: Vec<GridRow> = items
-        .chunks(3)
+        .chunks(cols)
         .map(|chunk| GridRow {
             c0: chunk.first().cloned().unwrap_or_else(empty_item_row),
             c1: chunk.get(1).cloned().unwrap_or_else(empty_item_row),
             c2: chunk.get(2).cloned().unwrap_or_else(empty_item_row),
+            c3: chunk.get(3).cloned().unwrap_or_else(empty_item_row),
+            c4: chunk.get(4).cloned().unwrap_or_else(empty_item_row),
             count: chunk.len() as i32,
         })
         .collect();
 
-    // Riwayat Pemasukan
     let now_sec = now_epoch();
     let period = ui.get_hist_period();
     let from = ui.get_hist_from();
@@ -475,13 +482,16 @@ fn sell_qty_item(store: &mut Store, id: &str, qty: i32) -> Result<i32, String> {
     let Some(p) = store.products.iter_mut().find(|p| p.id == id) else {
         return Err("Item tidak ditemukan.".into());
     };
-    if p.stok <= 0 { return Err("Stok habis.".into()); }
-    if qty > p.stok { return Err(format!("Stok tidak cukup (tersisa {}).", p.stok)); }
+    let unlimited = is_digital_category(&p.kategori) && p.stok == 0;
+    if !unlimited {
+        if p.stok <= 0 { return Err("Stok habis.".into()); }
+        if qty > p.stok { return Err(format!("Stok tidak cukup (tersisa {}).", p.stok)); }
+        p.stok -= qty;
+    }
     let now_sec = now_epoch();
     let now_str = now_wib();
     let omzet = p.harga_jual.saturating_mul(qty);
     let untung = (p.harga_jual - p.harga_modal).saturating_mul(qty);
-    p.stok -= qty;
     p.updated_at = now_str.clone();
     let rec = SaleRecord {
         id: format!("sale-{}-{}", now_sec, store.sales.len() + 1),
@@ -506,8 +516,9 @@ fn reset_form(ui: &AppWindow, editing_id: &Rc<RefCell<Option<String>>>, pending:
     ui.set_is_editing(false);
     ui.set_editing_label("".into());
     ui.set_f_nama("".into());
-    ui.set_f_kategori(if ui.get_active_tab() == 1 { "Pulsa".into() } else { "Barang".into() });
-    ui.set_f_stok("1".into());
+    let is_dig = ui.get_active_tab() == 1;
+    ui.set_f_kategori(if is_dig { "Pulsa".into() } else { "Barang".into() });
+    ui.set_f_stok(if is_dig { "0".into() } else { "1".into() });
     ui.set_f_modal("0".into());
     ui.set_f_modal_is_total(false);
     ui.set_f_jual("0".into());
@@ -541,22 +552,59 @@ fn main() -> Result<(), slint::PlatformError> {
     let selling_id: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     let preview_state: Rc<RefCell<(String, Vec<String>, usize)>> =
         Rc::new(RefCell::new((String::new(), Vec::new(), 0)));
+    let update_info: Rc<RefCell<Option<(String, String)>>> = Rc::new(RefCell::new(None));
 
-        let update_url: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     ui.set_app_version(format!("v{APP_VERSION}").into());
+    ui.set_update_btn_text("Cek update".into());
+    ui.set_update_available(false);
+
+    // Auto-cek update di background saat aplikasi dibuka agar penanda lonceng langsung muncul
     {
         let ui_w = ui.as_weak();
-        let update_url = update_url.clone();
+        let update_info_clone = update_info.clone();
+        // Simpan hasil lewat kanal sederhana agar tetap di thread UI
+        let (tx, rx) = std::sync::mpsc::channel::<(String, String)>();
+        let rx = Rc::new(rx);
+        std::thread::spawn(move || {
+            if let Ok((tag, url)) = check_latest_release() {
+                if parse_ver(&tag) > parse_ver(APP_VERSION) {
+                    let _ = tx.send((tag.clone(), url.clone()));
+                    let _ = ui_w.upgrade_in_event_loop(move |ui| {
+                        ui.set_update_available(true);
+                        ui.set_update_btn_text(format!("🔔 Update {tag}").into());
+                        ui.set_status(format!("updater baru tersedia {tag}").into());
+                    });
+                }
+            }
+        });
+        let timer = slint::Timer::default();
+        let rx_poll = rx.clone();
+        let info_poll = update_info_clone.clone();
+        timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(500), move || {
+            if let Ok((tag, url)) = rx_poll.try_recv() {
+                *info_poll.borrow_mut() = Some((tag, url));
+            }
+        });
+        std::mem::forget(timer);
+    }
+
+    // Tombol Cek / Install Update
+    {
+        let ui_w = ui.as_weak();
+        let update_info = update_info.clone();
         ui.on_check_or_install_update(move || {
             let Some(ui) = ui_w.upgrade() else { return; };
-            if let Some(url) = update_url.borrow().clone() {
-                if !confirm("Download dan install update sekarang? Aplikasi akan restart otomatis.") {
-                    return;
-                }
+            if let Some((tag, url)) = update_info.borrow().clone() {
+                let msg = format!("updater baru tersedia {tag} dan konfirm untuk update");
+                ui.set_status(msg.clone().into());
+                if !confirm(&msg) { return; }
                 ui.set_status("Mengunduh update...".into());
                 match download_and_restart_update(&url) {
                     Ok(()) => std::process::exit(0),
-                    Err(e) => ui.set_status(e.into()),
+                    Err(e) => {
+                        ui.set_status(e.clone().into());
+                        info_dialog(&e);
+                    }
                 }
                 return;
             }
@@ -564,16 +612,32 @@ fn main() -> Result<(), slint::PlatformError> {
             match check_latest_release() {
                 Ok((tag, dl_url)) => {
                     if parse_ver(&tag) > parse_ver(APP_VERSION) {
-                        *update_url.borrow_mut() = Some(dl_url);
-                        ui.set_update_btn_text(format!("Update ke {tag}").into());
+                        *update_info.borrow_mut() = Some((tag.clone(), dl_url.clone()));
                         ui.set_update_available(true);
-                        ui.set_status(format!("Versi baru tersedia: {tag}").into());
+                        ui.set_update_btn_text(format!("🔔 Update {tag}").into());
+                        let msg = format!("updater baru tersedia {tag} dan konfirm untuk update");
+                        ui.set_status(msg.clone().into());
+                        if confirm(&msg) {
+                            ui.set_status("Mengunduh update...".into());
+                            match download_and_restart_update(&dl_url) {
+                                Ok(()) => std::process::exit(0),
+                                Err(e) => {
+                                    ui.set_status(e.clone().into());
+                                    info_dialog(&e);
+                                }
+                            }
+                        }
                     } else {
                         ui.set_update_available(false);
-                        ui.set_status(format!("Sudah versi terbaru (v{APP_VERSION}).").into());
+                        ui.set_update_btn_text("Cek update".into());
+                        ui.set_status("sudah paling terbaru".into());
+                        info_dialog("sudah paling terbaru");
                     }
                 }
-                Err(e) => ui.set_status(e.into()),
+                Err(e) => {
+                    ui.set_status(e.clone().into());
+                    info_dialog(&e);
+                }
             }
         });
     }
@@ -591,6 +655,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_active_tab(t);
                 if !ui.get_is_editing() && t != 2 {
                     ui.set_f_kategori(if t == 1 { "Pulsa".into() } else { "Barang".into() });
+                    ui.set_f_stok(if t == 1 { "0".into() } else { "1".into() });
                 }
                 refresh_ui(&ui, &store.borrow(), editing_id.borrow().as_deref());
             }
@@ -671,7 +736,7 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Hapus riwayat terfilter (custom)
+    // Hapus riwayat terfilter
     {
         let ui_w = ui.as_weak();
         let store = store.clone();
@@ -755,43 +820,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         let _ = save_store(&path, &restored);
                         *store.borrow_mut() = restored;
                         reset_form(&ui, &editing_id, &pending);
-                            let update_url: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
-    ui.set_app_version(format!("v{APP_VERSION}").into());
-    {
-        let ui_w = ui.as_weak();
-        let update_url = update_url.clone();
-        ui.on_check_or_install_update(move || {
-            let Some(ui) = ui_w.upgrade() else { return; };
-            if let Some(url) = update_url.borrow().clone() {
-                if !confirm("Download dan install update sekarang? Aplikasi akan restart otomatis.") {
-                    return;
-                }
-                ui.set_status("Mengunduh update...".into());
-                match download_and_restart_update(&url) {
-                    Ok(()) => std::process::exit(0),
-                    Err(e) => ui.set_status(e.into()),
-                }
-                return;
-            }
-            ui.set_status("Mengecek update di GitHub...".into());
-            match check_latest_release() {
-                Ok((tag, dl_url)) => {
-                    if parse_ver(&tag) > parse_ver(APP_VERSION) {
-                        *update_url.borrow_mut() = Some(dl_url);
-                        ui.set_update_btn_text(format!("Update ke {tag}").into());
-                        ui.set_update_available(true);
-                        ui.set_status(format!("Versi baru tersedia: {tag}").into());
-                    } else {
-                        ui.set_update_available(false);
-                        ui.set_status(format!("Sudah versi terbaru (v{APP_VERSION}).").into());
-                    }
-                }
-                Err(e) => ui.set_status(e.into()),
-            }
-        });
-    }
-
-    refresh_ui(&ui, &store.borrow(), None);
+                        refresh_ui(&ui, &store.borrow(), None);
                         ui.set_status("Restore data berhasil!".into());
                     }
                     Err(e) => ui.set_status(format!("Backup tidak valid: {e}").into()),
@@ -934,43 +963,7 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_cancel_edit(move || {
             if let Some(ui) = ui_w.upgrade() {
                 reset_form(&ui, &editing_id, &pending);
-                    let update_url: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
-    ui.set_app_version(format!("v{APP_VERSION}").into());
-    {
-        let ui_w = ui.as_weak();
-        let update_url = update_url.clone();
-        ui.on_check_or_install_update(move || {
-            let Some(ui) = ui_w.upgrade() else { return; };
-            if let Some(url) = update_url.borrow().clone() {
-                if !confirm("Download dan install update sekarang? Aplikasi akan restart otomatis.") {
-                    return;
-                }
-                ui.set_status("Mengunduh update...".into());
-                match download_and_restart_update(&url) {
-                    Ok(()) => std::process::exit(0),
-                    Err(e) => ui.set_status(e.into()),
-                }
-                return;
-            }
-            ui.set_status("Mengecek update di GitHub...".into());
-            match check_latest_release() {
-                Ok((tag, dl_url)) => {
-                    if parse_ver(&tag) > parse_ver(APP_VERSION) {
-                        *update_url.borrow_mut() = Some(dl_url);
-                        ui.set_update_btn_text(format!("Update ke {tag}").into());
-                        ui.set_update_available(true);
-                        ui.set_status(format!("Versi baru tersedia: {tag}").into());
-                    } else {
-                        ui.set_update_available(false);
-                        ui.set_status(format!("Sudah versi terbaru (v{APP_VERSION}).").into());
-                    }
-                }
-                Err(e) => ui.set_status(e.into()),
-            }
-        });
-    }
-
-    refresh_ui(&ui, &store.borrow(), None);
+                refresh_ui(&ui, &store.borrow(), None);
                 ui.set_status("Edit dibatalkan.".into());
             }
         });
@@ -1058,8 +1051,10 @@ fn main() -> Result<(), slint::PlatformError> {
             let st = store.borrow();
             if let Some(p) = st.products.iter().find(|p| p.id == id.as_str()) {
                 *selling_id.borrow_mut() = Some(p.id.clone());
+                let unlimited = is_digital_category(&p.kategori) && p.stok == 0;
                 ui.set_sell_title(p.nama.clone().into());
                 ui.set_sell_max_stok(p.stok);
+                ui.set_sell_unlimited(unlimited);
                 ui.set_sell_qty("1".into());
                 ui.set_status("".into());
                 ui.set_sell_open(true);
@@ -1162,6 +1157,3 @@ mod tests {
         assert_eq!(st.total_untung_terjual, 2000);
     }
 }
-
-
-
