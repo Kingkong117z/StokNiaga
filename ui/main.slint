@@ -1,4 +1,4 @@
-﻿import { ListView, TextEdit, Palette } from "std-widgets.slint";
+﻿import { ListView, TextEdit, Palette, ScrollView } from "std-widgets.slint";
 
 export struct ItemRow {
     id: string,
@@ -154,6 +154,10 @@ export component AppWindow inherits Window {
     in-out property <bool> update_dialog_open: false;
     in-out property <bool> update_dialog_can_install: false;
     in-out property <string> update_dialog_msg: "";
+    in-out property <string> update_changelog: "";
+    in-out property <bool> update_downloading: false;
+    in-out property <float> update_progress: 0.0;
+    in-out property <string> update_progress_text: "";
     callback check-or-install-update();
     callback confirm-update-install();
     callback close-update-dialog();
@@ -449,15 +453,15 @@ export component AppWindow inherits Window {
         }
     }
 
-    // Overlay Popup Update (Internal Slint - anti freeze)
+    // Overlay Popup Update (Internal Slint - Changelog & Progress Bar)
     if root.update_dialog_open : Rectangle {
         width: 100%;
         height: 100%;
         background: #000000bb;
         TouchArea { clicked => { root.close-update-dialog(); } }
         Rectangle {
-            width: 360px;
-            height: 165px;
+            width: 440px;
+            height: root.update_changelog != "" ? 320px : (root.update_downloading ? 210px : 175px);
             background: C.card;
             border-radius: 14px;
             border-width: 1px;
@@ -465,11 +469,56 @@ export component AppWindow inherits Window {
             TouchArea {}
             VerticalLayout {
                 padding: 18px;
-                spacing: 12px;
+                spacing: 10px;
                 T { text: "Update StokNiaga"; font-size: 16px; font-weight: 700; }
                 T { text: root.update_dialog_msg; wrap: word-wrap; }
-                Rectangle { }
-                HorizontalLayout {
+
+                // Kotak log update / changelog (scrollable)
+                if root.update_changelog != "" : Rectangle {
+                    vertical-stretch: 1;
+                    background: C.input;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: C.line;
+                    clip: true;
+                    ScrollView {
+                        VerticalLayout {
+                            padding: 10px;
+                            T { text: "Log perubahan & perbaikan:"; color: C.accent; font-size: 11px; font-weight: 700; }
+                            Rectangle { height: 4px; }
+                            Text {
+                                text: root.update_changelog;
+                                color: C.text;
+                                font-size: 11px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+
+                // Progress bar saat mengunduh
+                if root.update_downloading : VerticalLayout {
+                    spacing: 5px;
+                    Rectangle {
+                        height: 10px;
+                        border-radius: 5px;
+                        background: C.input;
+                        clip: true;
+                        Rectangle {
+                            x: 0px;
+                            y: 0px;
+                            height: 100%;
+                            width: parent.width * root.update_progress;
+                            border-radius: 5px;
+                            background: C.accent;
+                        }
+                    }
+                    T { text: root.update_progress_text; color: C.mute; font-size: 11px; }
+                }
+
+                if root.update_changelog == "" : Rectangle { }
+
+                if !root.update_downloading : HorizontalLayout {
                     spacing: 8px;
                     Btn {
                         horizontal-stretch: 1;
@@ -493,4 +542,3 @@ export component AppWindow inherits Window {
         }
     }
 }
-
