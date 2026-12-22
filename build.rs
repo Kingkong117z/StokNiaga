@@ -5,6 +5,6 @@
     if std::path::Path::new("assets/icon.ico").exists() {
         let mut res = winres::WindowsResource::new();
         res.set_icon("assets/icon.ico");
-        let _ = res.compile();
+        res.compile().expect("Gagal menyematkan icon.ico ke exe");
     }
 }
