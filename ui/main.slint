@@ -144,7 +144,14 @@ export component AppWindow inherits Window {
     in property <string> app_version: "v0.1.3";
     in property <bool> update_available: false;
     in property <string> update_btn_text: "Cek update";
+    in-out property <string> update_tag: "";
+    in-out property <string> update_dl_url: "";
+    in-out property <bool> update_dialog_open: false;
+    in-out property <bool> update_dialog_can_install: false;
+    in-out property <string> update_dialog_msg: "";
     callback check-or-install-update();
+    callback confirm-update-install();
+    callback close-update-dialog();
 
     in property <int> stok_menipis: 0;
     // 0 = Barang Fisik, 1 = Digital (Pulsa & Lainnya), 2 = Riwayat Pemasukan
@@ -431,6 +438,45 @@ export component AppWindow inherits Window {
                     spacing: 12px;
                     Btn { text: "< Sebelumnya"; clicked => { root.nav-preview(-1); } }
                     Btn { text: "Berikutnya >"; clicked => { root.nav-preview(1); } }
+                }
+            }
+        }
+    }
+
+    // Overlay Popup Update (Internal Slint - anti freeze)
+    if root.update_dialog_open : Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #000000bb;
+        TouchArea { clicked => { root.close-update-dialog(); } }
+        Rectangle {
+            width: 360px;
+            height: 165px;
+            background: C.card;
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: C.line;
+            TouchArea {}
+            VerticalLayout {
+                padding: 18px;
+                spacing: 12px;
+                T { text: "Update StokNiaga"; font-size: 16px; font-weight: 700; }
+                T { text: root.update_dialog_msg; wrap: word-wrap; }
+                Rectangle { }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Btn {
+                        horizontal-stretch: root.update_dialog_can_install ? 0 : 1;
+                        text: root.update_dialog_can_install ? "Batal" : "OK";
+                        primary: !root.update_dialog_can_install;
+                        clicked => { root.close-update-dialog(); }
+                    }
+                    if root.update_dialog_can_install : Btn {
+                        horizontal-stretch: 1;
+                        primary: true;
+                        text: "Update sekarang";
+                        clicked => { root.confirm-update-install(); }
+                    }
                 }
             }
         }

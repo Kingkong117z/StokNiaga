@@ -552,96 +552,116 @@ fn main() -> Result<(), slint::PlatformError> {
     let selling_id: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     let preview_state: Rc<RefCell<(String, Vec<String>, usize)>> =
         Rc::new(RefCell::new((String::new(), Vec::new(), 0)));
-    let update_info: Rc<RefCell<Option<(String, String)>>> = Rc::new(RefCell::new(None));
+    
 
     ui.set_app_version(format!("v{APP_VERSION}").into());
     ui.set_update_btn_text("Cek update".into());
     ui.set_update_available(false);
 
-    // Auto-cek update di background saat aplikasi dibuka agar penanda lonceng langsung muncul
+    // Auto-cek update di background saat aplikasi dibuka (non-blocking)
     {
         let ui_w = ui.as_weak();
-        let update_info_clone = update_info.clone();
-        // Simpan hasil lewat kanal sederhana agar tetap di thread UI
-        let (tx, rx) = std::sync::mpsc::channel::<(String, String)>();
-        let rx = Rc::new(rx);
         std::thread::spawn(move || {
             if let Ok((tag, url)) = check_latest_release() {
                 if parse_ver(&tag) > parse_ver(APP_VERSION) {
-                    let _ = tx.send((tag.clone(), url.clone()));
+                    let tag_c = tag.clone();
                     let _ = ui_w.upgrade_in_event_loop(move |ui| {
                         ui.set_update_available(true);
-                        ui.set_update_btn_text(format!("🔔 Update {tag}").into());
-                        ui.set_status(format!("updater baru tersedia {tag}").into());
+                        ui.set_update_tag(tag_c.clone().into());
+                        ui.set_update_dl_url(url.into());
+                        ui.set_update_btn_text(format!("🔔 Update {tag_c}").into());
+                        ui.set_status(format!("updater baru tersedia {tag_c}").into());
                     });
                 }
             }
         });
-        let timer = slint::Timer::default();
-        let rx_poll = rx.clone();
-        let info_poll = update_info_clone.clone();
-        timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(500), move || {
-            if let Ok((tag, url)) = rx_poll.try_recv() {
-                *info_poll.borrow_mut() = Some((tag, url));
-            }
-        });
-        std::mem::forget(timer);
     }
 
-    // Tombol Cek / Install Update
+    // Tombol Cek / Install Update (non-blocking + popup internal Slint, tanpa MessageDialog)
     {
         let ui_w = ui.as_weak();
-        let update_info = update_info.clone();
         ui.on_check_or_install_update(move || {
             let Some(ui) = ui_w.upgrade() else { return; };
-            if let Some((tag, url)) = update_info.borrow().clone() {
+            if ui.get_update_available() && !ui.get_update_dl_url().is_empty() {
+                let tag = ui.get_update_tag().to_string();
                 let msg = format!("updater baru tersedia {tag} dan konfirm untuk update");
-                ui.set_status(msg.clone().into());
-                if !confirm(&msg) { return; }
-                ui.set_status("Mengunduh update...".into());
-                match download_and_restart_update(&url) {
-                    Ok(()) => std::process::exit(0),
-                    Err(e) => {
-                        ui.set_status(e.clone().into());
-                        info_dialog(&e);
-                    }
-                }
+                ui.set_update_dialog_msg(msg.clone().into());
+                ui.set_update_dialog_can_install(true);
+                ui.set_update_dialog_open(true);
+                ui.set_status(msg.into());
                 return;
             }
             ui.set_status("Mengecek update di GitHub...".into());
-            match check_latest_release() {
-                Ok((tag, dl_url)) => {
-                    if parse_ver(&tag) > parse_ver(APP_VERSION) {
-                        *update_info.borrow_mut() = Some((tag.clone(), dl_url.clone()));
-                        ui.set_update_available(true);
-                        ui.set_update_btn_text(format!("🔔 Update {tag}").into());
-                        let msg = format!("updater baru tersedia {tag} dan konfirm untuk update");
-                        ui.set_status(msg.clone().into());
-                        if confirm(&msg) {
-                            ui.set_status("Mengunduh update...".into());
-                            match download_and_restart_update(&dl_url) {
-                                Ok(()) => std::process::exit(0),
-                                Err(e) => {
-                                    ui.set_status(e.clone().into());
-                                    info_dialog(&e);
-                                }
+            ui.set_update_btn_text("Mengecek...".into());
+            let ui_bg = ui_w.clone();
+            std::thread::spawn(move || {
+                let res = check_latest_release();
+                let _ = ui_bg.upgrade_in_event_loop(move |ui| {
+                    match res {
+                        Ok((tag, dl_url)) => {
+                            if parse_ver(&tag) > parse_ver(APP_VERSION) {
+                                let msg = format!("updater baru tersedia {tag} dan konfirm untuk update");
+                                ui.set_update_available(true);
+                                ui.set_update_tag(tag.clone().into());
+                                ui.set_update_dl_url(dl_url.into());
+                                ui.set_update_btn_text(format!("🔔 Update {tag}").into());
+                                ui.set_update_dialog_msg(msg.clone().into());
+                                ui.set_update_dialog_can_install(true);
+                                ui.set_update_dialog_open(true);
+                                ui.set_status(msg.into());
+                            } else {
+                                ui.set_update_available(false);
+                                ui.set_update_btn_text("Cek update".into());
+                                ui.set_update_dialog_msg("sudah paling terbaru".into());
+                                ui.set_update_dialog_can_install(false);
+                                ui.set_update_dialog_open(true);
+                                ui.set_status("sudah paling terbaru".into());
                             }
                         }
-                    } else {
-                        ui.set_update_available(false);
-                        ui.set_update_btn_text("Cek update".into());
-                        ui.set_status("sudah paling terbaru".into());
-                        info_dialog("sudah paling terbaru");
+                        Err(e) => {
+                            ui.set_update_btn_text("Cek update".into());
+                            ui.set_update_dialog_msg(e.clone().into());
+                            ui.set_update_dialog_can_install(false);
+                            ui.set_update_dialog_open(true);
+                            ui.set_status(e.into());
+                        }
                     }
-                }
-                Err(e) => {
-                    ui.set_status(e.clone().into());
-                    info_dialog(&e);
-                }
-            }
+                });
+            });
         });
     }
 
+    // Tutup / Konfirmasi popup update
+    {
+        let ui_w = ui.as_weak();
+        ui.on_close_update_dialog(move || {
+            if let Some(ui) = ui_w.upgrade() { ui.set_update_dialog_open(false); }
+        });
+    }
+    {
+        let ui_w = ui.as_weak();
+        ui.on_confirm_update_install(move || {
+            let Some(ui) = ui_w.upgrade() else { return; };
+            let url = ui.get_update_dl_url().to_string();
+            if url.is_empty() { ui.set_update_dialog_open(false); return; }
+            ui.set_update_dialog_msg("Mengunduh update, mohon tunggu...".into());
+            ui.set_update_dialog_can_install(false);
+            ui.set_status("Mengunduh update...".into());
+            let ui_bg = ui_w.clone();
+            std::thread::spawn(move || {
+                match download_and_restart_update(&url) {
+                    Ok(()) => std::process::exit(0),
+                    Err(e) => {
+                        let _ = ui_bg.upgrade_in_event_loop(move |ui| {
+                            ui.set_update_dialog_msg(e.clone().into());
+                            ui.set_update_dialog_can_install(false);
+                            ui.set_status(e.into());
+                        });
+                    }
+                }
+            });
+        });
+    }
     refresh_ui(&ui, &store.borrow(), None);
     ui.set_status(format!("Data: {}", path.display()).into());
 
@@ -1157,3 +1177,4 @@ mod tests {
         assert_eq!(st.total_untung_terjual, 2000);
     }
 }
+
