@@ -1,4 +1,4 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+﻿#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
@@ -15,6 +15,81 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 slint::include_modules!();
 
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+const GITHUB_RELEASE_API: &str = "https://api.github.com/repos/Kingkong117z/StokNiaga/releases/latest";
+
+fn parse_ver(v: &str) -> (u32, u32, u32) {
+    let clean = v.trim().trim_start_matches('v').trim_start_matches('V');
+    let mut it = clean.split('.').map(|s| s.parse::<u32>().unwrap_or(0));
+    (it.next().unwrap_or(0), it.next().unwrap_or(0), it.next().unwrap_or(0))
+}
+
+fn check_latest_release() -> Result<(String, String), String> {
+    let resp = ureq::get(GITHUB_RELEASE_API)
+        .set("User-Agent", "StokNiaga-Updater")
+        .timeout(std::time::Duration::from_secs(10))
+        .call()
+        .map_err(|e| format!("Gagal cek update: {e}"))?;
+    let json: serde_json::Value = resp.into_json().map_err(|e| format!("Respon tidak valid: {e}"))?;
+    let tag = json["tag_name"].as_str().unwrap_or("").to_string();
+    let dl_url = json["assets"]
+        .as_array()
+        .and_then(|arr| {
+            arr.iter().find(|a| {
+                a["name"].as_str().map(|n| n.to_lowercase().ends_with(".exe")).unwrap_or(false)
+            })
+        })
+        .and_then(|a| a["browser_download_url"].as_str())
+        .unwrap_or("")
+        .to_string();
+    if tag.is_empty() || dl_url.is_empty() {
+        return Err("Belum ada rilis .exe di GitHub Releases.".into());
+    }
+    Ok((tag, dl_url))
+}
+
+fn download_and_restart_update(url: &str) -> Result<(), String> {
+    let exe_path = std::env::current_exe().map_err(|e| format!("Path exe gagal: {e}"))?;
+    let dir = exe_path.parent().ok_or("Folder exe tidak ditemukan")?;
+    let new_exe = dir.join("stokniaga.exe.new");
+    let bat_path = dir.join("update.bat");
+
+    let resp = ureq::get(url)
+        .set("User-Agent", "StokNiaga-Updater")
+        .timeout(std::time::Duration::from_secs(60))
+        .call()
+        .map_err(|e| format!("Gagal download update: {e}"))?;
+
+    let mut file = File::create(&new_exe).map_err(|e| format!("Gagal buat file sementara: {e}"))?;
+    std::io::copy(&mut resp.into_reader(), &mut file)
+        .map_err(|e| format!("Gagal simpan update: {e}"))?;
+    drop(file);
+
+    let exe_name = exe_path.file_name().unwrap_or_default().to_string_lossy();
+    let bat = format!(
+        "@echo off\r\n\
+         timeout /t 2 /nobreak >nul\r\n\
+         move /y \"{}\" \"{}\" >nul\r\n\
+         start \"\" \"{}\"\r\n\
+         del \"%~f0\"\r\n",
+        new_exe.display(),
+        exe_path.display(),
+        exe_path.display()
+    );
+    fs::write(&bat_path, bat).map_err(|e| format!("Gagal buat script update: {e}"))?;
+
+    let _ = exe_name;
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("cmd")
+            .args(["/C", &bat_path.to_string_lossy()])
+            .creation_flags(0x08000000) // CREATE_NO_WINDOW
+            .spawn()
+            .map_err(|e| format!("Gagal jalankan updater: {e}"))?;
+    }
+    Ok(())
+}
 const MAX_PHOTOS: usize = 3;
 const MAX_IMG_DIM: u32 = 1024;
 const JPEG_QUALITY: u8 = 82;
@@ -466,6 +541,42 @@ fn main() -> Result<(), slint::PlatformError> {
     let preview_state: Rc<RefCell<(String, Vec<String>, usize)>> =
         Rc::new(RefCell::new((String::new(), Vec::new(), 0)));
 
+        let update_url: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+    ui.set_app_version(format!("v{APP_VERSION}").into());
+    {
+        let ui_w = ui.as_weak();
+        let update_url = update_url.clone();
+        ui.on_check_or_install_update(move || {
+            let Some(ui) = ui_w.upgrade() else { return; };
+            if let Some(url) = update_url.borrow().clone() {
+                if !confirm("Download dan install update sekarang? Aplikasi akan restart otomatis.") {
+                    return;
+                }
+                ui.set_status("Mengunduh update...".into());
+                match download_and_restart_update(&url) {
+                    Ok(()) => std::process::exit(0),
+                    Err(e) => ui.set_status(e.into()),
+                }
+                return;
+            }
+            ui.set_status("Mengecek update di GitHub...".into());
+            match check_latest_release() {
+                Ok((tag, dl_url)) => {
+                    if parse_ver(&tag) > parse_ver(APP_VERSION) {
+                        *update_url.borrow_mut() = Some(dl_url);
+                        ui.set_update_btn_text(format!("Update ke {tag}").into());
+                        ui.set_update_available(true);
+                        ui.set_status(format!("Versi baru tersedia: {tag}").into());
+                    } else {
+                        ui.set_update_available(false);
+                        ui.set_status(format!("Sudah versi terbaru (v{APP_VERSION}).").into());
+                    }
+                }
+                Err(e) => ui.set_status(e.into()),
+            }
+        });
+    }
+
     refresh_ui(&ui, &store.borrow(), None);
     ui.set_status(format!("Data: {}", path.display()).into());
 
@@ -643,7 +754,43 @@ fn main() -> Result<(), slint::PlatformError> {
                         let _ = save_store(&path, &restored);
                         *store.borrow_mut() = restored;
                         reset_form(&ui, &editing_id, &pending);
-                        refresh_ui(&ui, &store.borrow(), None);
+                            let update_url: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+    ui.set_app_version(format!("v{APP_VERSION}").into());
+    {
+        let ui_w = ui.as_weak();
+        let update_url = update_url.clone();
+        ui.on_check_or_install_update(move || {
+            let Some(ui) = ui_w.upgrade() else { return; };
+            if let Some(url) = update_url.borrow().clone() {
+                if !confirm("Download dan install update sekarang? Aplikasi akan restart otomatis.") {
+                    return;
+                }
+                ui.set_status("Mengunduh update...".into());
+                match download_and_restart_update(&url) {
+                    Ok(()) => std::process::exit(0),
+                    Err(e) => ui.set_status(e.into()),
+                }
+                return;
+            }
+            ui.set_status("Mengecek update di GitHub...".into());
+            match check_latest_release() {
+                Ok((tag, dl_url)) => {
+                    if parse_ver(&tag) > parse_ver(APP_VERSION) {
+                        *update_url.borrow_mut() = Some(dl_url);
+                        ui.set_update_btn_text(format!("Update ke {tag}").into());
+                        ui.set_update_available(true);
+                        ui.set_status(format!("Versi baru tersedia: {tag}").into());
+                    } else {
+                        ui.set_update_available(false);
+                        ui.set_status(format!("Sudah versi terbaru (v{APP_VERSION}).").into());
+                    }
+                }
+                Err(e) => ui.set_status(e.into()),
+            }
+        });
+    }
+
+    refresh_ui(&ui, &store.borrow(), None);
                         ui.set_status("Restore data berhasil!".into());
                     }
                     Err(e) => ui.set_status(format!("Backup tidak valid: {e}").into()),
@@ -786,7 +933,43 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_cancel_edit(move || {
             if let Some(ui) = ui_w.upgrade() {
                 reset_form(&ui, &editing_id, &pending);
-                refresh_ui(&ui, &store.borrow(), None);
+                    let update_url: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+    ui.set_app_version(format!("v{APP_VERSION}").into());
+    {
+        let ui_w = ui.as_weak();
+        let update_url = update_url.clone();
+        ui.on_check_or_install_update(move || {
+            let Some(ui) = ui_w.upgrade() else { return; };
+            if let Some(url) = update_url.borrow().clone() {
+                if !confirm("Download dan install update sekarang? Aplikasi akan restart otomatis.") {
+                    return;
+                }
+                ui.set_status("Mengunduh update...".into());
+                match download_and_restart_update(&url) {
+                    Ok(()) => std::process::exit(0),
+                    Err(e) => ui.set_status(e.into()),
+                }
+                return;
+            }
+            ui.set_status("Mengecek update di GitHub...".into());
+            match check_latest_release() {
+                Ok((tag, dl_url)) => {
+                    if parse_ver(&tag) > parse_ver(APP_VERSION) {
+                        *update_url.borrow_mut() = Some(dl_url);
+                        ui.set_update_btn_text(format!("Update ke {tag}").into());
+                        ui.set_update_available(true);
+                        ui.set_status(format!("Versi baru tersedia: {tag}").into());
+                    } else {
+                        ui.set_update_available(false);
+                        ui.set_status(format!("Sudah versi terbaru (v{APP_VERSION}).").into());
+                    }
+                }
+                Err(e) => ui.set_status(e.into()),
+            }
+        });
+    }
+
+    refresh_ui(&ui, &store.borrow(), None);
                 ui.set_status("Edit dibatalkan.".into());
             }
         });
@@ -978,4 +1161,5 @@ mod tests {
         assert_eq!(st.total_untung_terjual, 2000);
     }
 }
+
 

@@ -1,4 +1,4 @@
-import { ListView, TextEdit, Palette } from "std-widgets.slint";
+﻿import { ListView, TextEdit, Palette } from "std-widgets.slint";
 
 export struct ItemRow {
     id: string,
@@ -113,6 +113,10 @@ export component AppWindow inherits Window {
     min-height: 700px;
     background: C.bg;
     init => { Palette.color-scheme = ColorScheme.dark; }
+        in property <string> app_version: "v0.1.0";
+    in property <bool> update_available: false;
+    in property <string> update_btn_text: "Cek update";
+    callback check-or-install-update();
     in property <int> stok_menipis: 0;
     // 0 = Barang Fisik, 1 = Digital (Pulsa & Lainnya), 2 = Riwayat Pemasukan
     in-out property <int> active_tab: 0;
@@ -197,6 +201,9 @@ export component AppWindow inherits Window {
                 Btn { text: "Muat ulang"; clicked => { root.reload-data(); } }
                 Btn { text: "Backup data"; clicked => { root.backup-data(); } }
                 Btn { text: "Pulihkan data"; clicked => { root.restore-data(); } }
+                Rectangle { height: 6px; }
+                Btn { text: root.update_btn_text; primary: root.update_available; clicked => { root.check-or-install-update(); } }
+                T { text: root.app_version; color: C.mute; font-size: 11px; horizontal-alignment: center; }
             }
         }
         VerticalLayout { padding: 16px; spacing: 12px; horizontal-stretch: 1;
@@ -367,4 +374,5 @@ export component AppWindow inherits Window {
         }
     }
 }
+
 
