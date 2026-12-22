@@ -30,7 +30,8 @@ fn check_latest_release() -> Result<(String, String), String> {
         .timeout(std::time::Duration::from_secs(10))
         .call()
         .map_err(|e| format!("Gagal cek update: {e}"))?;
-    let json: serde_json::Value = resp.into_json().map_err(|e| format!("Respon tidak valid: {e}"))?;
+    let body = resp.into_string().map_err(|e| format!("Gagal baca respon: {e}"))?;
+    let json: serde_json::Value = serde_json::from_str(&body).map_err(|e| format!("Respon tidak valid: {e}"))?;
     let tag = json["tag_name"].as_str().unwrap_or("").to_string();
     let dl_url = json["assets"]
         .as_array()
@@ -1161,5 +1162,6 @@ mod tests {
         assert_eq!(st.total_untung_terjual, 2000);
     }
 }
+
 
 
