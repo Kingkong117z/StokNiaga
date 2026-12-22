@@ -149,7 +149,7 @@ component DigitalListItem inherits Rectangle {
 
 export component AppWindow inherits Window {
     title: "StokNiaga";
-    min-width: 820px;
+    min-width: 900px;
     min-height: 540px;
     preferred-width: 1220px;
     preferred-height: 750px;
@@ -284,7 +284,7 @@ export component AppWindow inherits Window {
     default-font-size: 13px;
 
     HorizontalLayout {
-        Rectangle { width: 170px; background: C.side;
+        Rectangle { width: root.width < 1060px ? 136px : 170px; background: C.side;
             VerticalLayout { padding: 12px; spacing: 6px;
                 T { text: "StokNiaga"; font-size: 19px; font-weight: 800; height: 36px; }
                 for n[i] in ["Barang fisik", "Produk digital", "Riwayat"] : Btn { text: n; primary: root.active_tab == i; clicked => { root.switch-tab(i); } }
@@ -581,7 +581,7 @@ export component AppWindow inherits Window {
         TouchArea { clicked => { root.close-update-dialog(); } }
         Rectangle {
             width: 440px;
-            height: root.update_changelog != "" ? 320px : (root.update_downloading ? 210px : 175px);
+            height: root.update_changelog != "" ? 260px : (root.update_downloading ? 200px : 165px);
             background: C.card; border-radius: 14px; border-width: 1px; border-color: C.line;
             TouchArea {}
             VerticalLayout { padding: 18px; spacing: 10px;
