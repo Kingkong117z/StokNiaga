@@ -89,51 +89,89 @@ fn download_and_restart_update(url: &str, ui_w: slint::Weak<AppWindow>) -> Resul
     let new_exe = dir.join("stokniaga.exe.new");
     let bat_path = dir.join("update.bat");
 
-    let resp = ureq::get(url)
-        .set("User-Agent", "StokNiaga-Updater")
-        .timeout(std::time::Duration::from_secs(120))
-        .call()
-        .map_err(|e| format!("Gagal download update: {e}"))?;
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_secs(15))
+        .timeout_read(std::time::Duration::from_secs(30))
+        .build();
 
-    let total: u64 = resp
-        .header("Content-Length")
-        .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(0);
+    let mut last_err = String::new();
+    let mut ok_download = false;
 
-    let mut reader = resp.into_reader();
-    let mut file = File::create(&new_exe).map_err(|e| format!("Gagal buat file sementara: {e}"))?;
-    let mut buf = [0u8; 32 * 1024];
-    let mut downloaded: u64 = 0;
-    let mut last_pct: i32 = -1;
+    for attempt in 1..=3 {
+        if attempt > 1 {
+            let ui_r = ui_w.clone();
+            let _ = ui_r.upgrade_in_event_loop(move |ui| {
+                ui.set_update_progress(0.0);
+                ui.set_update_progress_text(format!("Koneksi terputus, mencoba ulang ({attempt}/3)...").into());
+            });
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
 
-    loop {
-        let n = reader.read(&mut buf).map_err(|e| format!("Gagal baca stream: {e}"))?;
-        if n == 0 { break; }
-        std::io::Write::write_all(&mut file, &buf[..n])
-            .map_err(|e| format!("Gagal simpan update: {e}"))?;
-        downloaded += n as u64;
-
-        let (pct, text) = if total > 0 {
-            let p = ((downloaded as f64 / total as f64) * 100.0).min(100.0) as i32;
-            let mb_d = downloaded as f64 / (1024.0 * 1024.0);
-            let mb_t = total as f64 / (1024.0 * 1024.0);
-            (p, format!("Mengunduh... {p}% ({mb_d:.1} / {mb_t:.1} MB)"))
-        } else {
-            let mb_d = downloaded as f64 / (1024.0 * 1024.0);
-            (50, format!("Mengunduh... {mb_d:.1} MB"))
+        let resp = match agent.get(url).set("User-Agent", "StokNiaga-Updater").call() {
+            Ok(r) => r,
+            Err(e) => {
+                last_err = format!("Gagal download update: {e}");
+                continue;
+            }
         };
 
-        if pct != last_pct || downloaded == total {
-            last_pct = pct;
-            let ui_p = ui_w.clone();
-            let frac = if total > 0 { (downloaded as f32 / total as f32).clamp(0.0, 1.0) } else { 0.5 };
-            let _ = ui_p.upgrade_in_event_loop(move |ui| {
-                ui.set_update_progress(frac);
-                ui.set_update_progress_text(text.into());
-            });
+        let total: u64 = resp
+            .header("Content-Length")
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(0);
+
+        let mut reader = resp.into_reader();
+        let mut file = File::create(&new_exe).map_err(|e| format!("Gagal buat file sementara: {e}"))?;
+        let mut buf = [0u8; 64 * 1024];
+        let mut downloaded: u64 = 0;
+        let mut last_pct: i32 = -1;
+        let mut failed = false;
+
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    std::io::Write::write_all(&mut file, &buf[..n])
+                        .map_err(|e| format!("Gagal simpan update: {e}"))?;
+                    downloaded += n as u64;
+
+                    let (pct, text) = if total > 0 {
+                        let p = ((downloaded as f64 / total as f64) * 100.0).min(100.0) as i32;
+                        let mb_d = downloaded as f64 / (1024.0 * 1024.0);
+                        let mb_t = total as f64 / (1024.0 * 1024.0);
+                        (p, format!("Mengunduh... {p}% ({mb_d:.1} / {mb_t:.1} MB)"))
+                    } else {
+                        let mb_d = downloaded as f64 / (1024.0 * 1024.0);
+                        (50, format!("Mengunduh... {mb_d:.1} MB"))
+                    };
+
+                    if pct != last_pct || downloaded == total {
+                        last_pct = pct;
+                        let ui_p = ui_w.clone();
+                        let frac = if total > 0 { (downloaded as f32 / total as f32).clamp(0.0, 1.0) } else { 0.5 };
+                        let _ = ui_p.upgrade_in_event_loop(move |ui| {
+                            ui.set_update_progress(frac);
+                            ui.set_update_progress_text(text.into());
+                        });
+                    }
+                }
+                Err(e) => {
+                    last_err = format!("Gagal baca stream: {e}");
+                    failed = true;
+                    break;
+                }
+            }
+        }
+        drop(file);
+        if !failed {
+            ok_download = true;
+            break;
         }
     }
-    drop(file);
+
+    if !ok_download {
+        return Err(last_err);
+    }
 
     let ui_done = ui_w.clone();
     let _ = ui_done.upgrade_in_event_loop(|ui| {
