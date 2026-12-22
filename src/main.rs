@@ -397,7 +397,11 @@ fn thumb(rel: &str) -> Image {
         let Ok(img) = image::open(app_dir().join(rel)) else { return Image::default() };
         let t = img.thumbnail(420, 420).into_rgba8();
         let out = Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(t.as_raw(), t.width(), t.height()));
-        c.borrow_mut().insert(rel.to_string(), out.clone());
+        let mut map = c.borrow_mut();
+        if map.len() >= 20 {
+            map.clear();
+        }
+        map.insert(rel.to_string(), out.clone());
         out
     })
 }
