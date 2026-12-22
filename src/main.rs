@@ -15,6 +15,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 slint::include_modules!();
 
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+const GITHUB_RELEASE_API: &str = "https://api.github.com/repos/Kingkong117z/StokNiaga/releases/latest";
+
+const MAX_PHOTOS: usize = 3;
+const MAX_IMG_DIM: u32 = 1024;
+const JPEG_QUALITY: u8 = 82;
+
 fn open_external_url(raw: &str) -> Result<String, String> {
     let u = raw.trim();
     if u.is_empty() {
@@ -38,13 +45,6 @@ fn open_external_url(raw: &str) -> Result<String, String> {
         Ok(format!("Teks toko disalin: {u}"))
     }
 }
-
-const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
-const GITHUB_RELEASE_API: &str = "https://api.github.com/repos/Kingkong117z/StokNiaga/releases/latest";
-
-const MAX_PHOTOS: usize = 3;
-const MAX_IMG_DIM: u32 = 1024;
-const JPEG_QUALITY: u8 = 82;
 
 fn parse_ver(v: &str) -> (u32, u32, u32) {
     let clean = v.trim().trim_start_matches('v').trim_start_matches('V');
@@ -164,6 +164,7 @@ fn download_and_restart_update(url: &str, ui_w: slint::Weak<AppWindow>) -> Resul
     }
     Ok(())
 }
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Product {
     id: String,
@@ -209,7 +210,13 @@ struct SaleRecord {
     untung: i32,
     timestamp_epoch: i64,
     tanggal: String,
-    date_key: String, // YYYY-MM-DD (WIB)
+    date_key: String,
+    #[serde(default)]
+    is_digital: bool,
+    #[serde(default)]
+    note: String,
+    #[serde(default)]
+    is_bon: bool,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -232,6 +239,24 @@ fn is_digital_category(kat: &str) -> bool {
     ["pulsa", "token", "digital", "kuota", "voucher", "game", "topup", "e-wallet", "dana", "ovo", "gopay", "listrik", "lain"]
         .iter()
         .any(|w| k.contains(w))
+}
+
+fn matches_digital_subfilter(kat: &str, filter: &str) -> bool {
+    let f = filter.trim().to_lowercase();
+    if f.is_empty() || f == "semua" {
+        return true;
+    }
+    let k = kat.trim().to_lowercase();
+    match f.as_str() {
+        "pulsa" => k.contains("pulsa") || k.contains("kuota"),
+        "token" => k.contains("token") || k.contains("listrik"),
+        "topup" => k.contains("topup") || k.contains("game") || k.contains("voucher"),
+        "ewallet" => k.contains("e-wallet") || k.contains("dana") || k.contains("ovo") || k.contains("gopay"),
+        "lainnya" => !k.contains("pulsa") && !k.contains("kuota") && !k.contains("token") && !k.contains("listrik")
+            && !k.contains("topup") && !k.contains("game") && !k.contains("voucher")
+            && !k.contains("e-wallet") && !k.contains("dana") && !k.contains("ovo") && !k.contains("gopay"),
+        _ => true,
+    }
 }
 
 fn wib_parts(epoch_secs: i64) -> (i64, u64, u64, i64, i64) {
@@ -377,16 +402,6 @@ fn thumb(rel: &str) -> Image {
     })
 }
 
-fn confirm(msg: &str) -> bool {
-    rfd::MessageDialog::new().set_title("StokNiaga").set_description(msg)
-        .set_buttons(rfd::MessageButtons::YesNo).show() == rfd::MessageDialogResult::Yes
-}
-
-fn info_dialog(msg: &str) {
-    rfd::MessageDialog::new().set_title("StokNiaga").set_description(msg)
-        .set_buttons(rfd::MessageButtons::Ok).show();
-}
-
 fn empty_item_row() -> ItemRow {
     ItemRow {
         id: "".into(), nama: "".into(), kategori: "".into(), stok: 0,
@@ -398,10 +413,21 @@ fn empty_item_row() -> ItemRow {
     }
 }
 
-fn sale_matches_filter(s: &SaleRecord, period: &str, from: &str, to: &str, query: &str, now_sec: i64) -> bool {
+fn sale_matches_filter(s: &SaleRecord, period: &str, type_filter: &str, from: &str, to: &str, query: &str, now_sec: i64) -> bool {
     let q = query.trim().to_lowercase();
-    if !q.is_empty() && !s.item_nama.to_lowercase().contains(&q) && !s.kategori.to_lowercase().contains(&q) {
+    if !q.is_empty()
+        && !s.item_nama.to_lowercase().contains(&q)
+        && !s.kategori.to_lowercase().contains(&q)
+        && !s.note.to_lowercase().contains(&q)
+    {
         return false;
+    }
+    let is_dig = s.is_digital || is_digital_category(&s.kategori);
+    match type_filter {
+        "fisik" => if is_dig { return false; },
+        "digital" => if !is_dig { return false; },
+        "bon" => if !s.is_bon { return false; },
+        _ => {}
     }
     let f = from.trim();
     let t = to.trim();
@@ -439,28 +465,58 @@ fn format_wa_text(p: &Product) -> String {
     lines.join("\n")
 }
 
+fn format_receipt_text(rec: &SaleRecord) -> String {
+    let mut lines = vec![
+        "===== NOTA STOKNIAGA =====".to_string(),
+        format!("Tanggal : {}", rec.tanggal),
+        format!("Produk  : {} ({})", rec.item_nama, rec.kategori),
+        format!("Jumlah  : {}", rec.qty),
+        format!("Total   : Rp {}", fmt_rp(rec.omzet)),
+        format!("Status  : {}", if rec.is_bon { "BON (Belum Lunas)" } else { "LUNAS" }),
+    ];
+    if !rec.note.trim().is_empty() {
+        lines.push(format!("Tujuan  : {}", rec.note.trim()));
+    }
+    lines.push("Terima kasih!".to_string());
+    lines.join("\n")
+}
+
 fn refresh_ui(ui: &AppWindow, store: &Store, editing_id: Option<&str>) {
     let tab = ui.get_active_tab();
     let q = ui.get_query().trim().to_lowercase();
+    let dig_sub = ui.get_dig_subfilter();
+    let sort_mode = ui.get_sort_mode();
 
-    let items: Vec<ItemRow> = store
+    let mut filtered_products: Vec<&Product> = store
         .products
         .iter()
         .filter(|p| {
             let digital = is_digital_category(&p.kategori);
-            let tab_ok = if tab == 1 { digital } else { !digital };
+            let tab_ok = if tab == 1 {
+                digital && matches_digital_subfilter(&p.kategori, dig_sub.as_str())
+            } else {
+                !digital
+            };
             tab_ok && (q.is_empty()
                 || p.nama.to_lowercase().contains(&q)
                 || p.kategori.to_lowercase().contains(&q)
                 || p.deskripsi.to_lowercase().contains(&q)
                 || p.link_beli.to_lowercase().contains(&q))
         })
+        .collect();
+
+    match sort_mode.as_str() {
+        "stok" => filtered_products.sort_by_key(|p| p.stok),
+        "nama" => filtered_products.sort_by(|a, b| a.nama.to_lowercase().cmp(&b.nama.to_lowercase())),
+        "untung" => filtered_products.sort_by(|a, b| (b.harga_jual - b.harga_modal).cmp(&(a.harga_jual - a.harga_modal))),
+        _ => {}
+    }
+
+    let items: Vec<ItemRow> = filtered_products
+        .into_iter()
         .map(|p| {
             let fotos = p.all_fotos();
-            let first_img = fotos
-                .first()
-                .map(|rel| thumb(rel))
-                .unwrap_or_default();
+            let first_img = fotos.first().map(|rel| thumb(rel)).unwrap_or_default();
             let untung = p.harga_jual - p.harga_modal;
             ItemRow {
                 id: p.id.clone().into(),
@@ -483,7 +539,6 @@ fn refresh_ui(ui: &AppWindow, store: &Store, editing_id: Option<&str>) {
         })
         .collect();
 
-    // Barang fisik: 5 item per baris, Produk digital: 3 item per baris
     let cols = if tab == 1 { 3 } else { 5 };
     let grid_rows: Vec<GridRow> = items
         .chunks(cols)
@@ -499,6 +554,7 @@ fn refresh_ui(ui: &AppWindow, store: &Store, editing_id: Option<&str>) {
 
     let now_sec = now_epoch();
     let period = ui.get_hist_period();
+    let type_filter = ui.get_hist_type();
     let from = ui.get_hist_from();
     let to = ui.get_hist_to();
     let hq = ui.get_hist_query();
@@ -506,15 +562,20 @@ fn refresh_ui(ui: &AppWindow, store: &Store, editing_id: Option<&str>) {
     let mut filtered_qty = 0i64;
     let mut filtered_omzet = 0i64;
     let mut filtered_untung = 0i64;
+    let mut filtered_bon = 0i64;
     let sale_rows: Vec<SaleRow> = store
         .sales
         .iter()
         .rev()
-        .filter(|s| sale_matches_filter(s, period.as_str(), from.as_str(), to.as_str(), hq.as_str(), now_sec))
+        .filter(|s| sale_matches_filter(s, period.as_str(), type_filter.as_str(), from.as_str(), to.as_str(), hq.as_str(), now_sec))
         .map(|s| {
             filtered_qty += i64::from(s.qty);
             filtered_omzet += i64::from(s.omzet);
             filtered_untung += i64::from(s.untung);
+            if s.is_bon {
+                filtered_bon += i64::from(s.omzet);
+            }
+            let is_dig = s.is_digital || is_digital_category(&s.kategori);
             SaleRow {
                 id: s.id.clone().into(),
                 item_nama: s.item_nama.clone().into(),
@@ -523,20 +584,26 @@ fn refresh_ui(ui: &AppWindow, store: &Store, editing_id: Option<&str>) {
                 omzet_fmt: fmt_rp(s.omzet).into(),
                 untung_fmt: fmt_rp(s.untung).into(),
                 tanggal: s.tanggal.clone().into(),
+                note: s.note.clone().into(),
+                is_bon: s.is_bon,
+                is_digital: is_dig,
             }
         })
         .collect();
 
-    let total_stok: i32 = store.products.iter().map(|p| p.stok).sum();
+    let total_stok: i32 = store.products.iter().filter(|p| !is_digital_category(&p.kategori)).map(|p| p.stok).sum();
+    let total_bon_all: i64 = store.sales.iter().filter(|s| s.is_bon).map(|s| i64::from(s.omzet)).sum();
+
     ui.set_grid_rows(ModelRc::from(Rc::new(VecModel::from(grid_rows))));
     ui.set_sale_rows(ModelRc::from(Rc::new(VecModel::from(sale_rows.clone()))));
     ui.set_hist_summary(
         format!(
-            "{} transaksi  •  Qty: {}  •  Omzet: Rp {}  •  Untung: Rp {}",
+            "{} transaksi  •  Qty: {}  •  Omzet: Rp {}  •  Untung: Rp {}  •  Bon: Rp {}",
             sale_rows.len(),
             fmt_rp(filtered_qty),
             fmt_rp(filtered_omzet),
-            fmt_rp(filtered_untung)
+            fmt_rp(filtered_untung),
+            fmt_rp(filtered_bon)
         )
         .into(),
     );
@@ -545,23 +612,35 @@ fn refresh_ui(ui: &AppWindow, store: &Store, editing_id: Option<&str>) {
     ui.set_total_item(fmt_rp(store.products.len() as i32).into());
     ui.set_total_stok(fmt_rp(total_stok).into());
     ui.set_total_untung_fmt(fmt_rp(store.total_untung_terjual).into());
+    ui.set_total_bon_fmt(fmt_rp(total_bon_all).into());
 }
 
-fn sell_qty_item(store: &mut Store, id: &str, qty: i32) -> Result<i32, String> {
+fn sell_qty_item(
+    store: &mut Store,
+    id: &str,
+    qty: i32,
+    override_modal: i32,
+    override_jual: i32,
+    note: String,
+    is_bon: bool,
+) -> Result<SaleRecord, String> {
     if qty <= 0 { return Err("Jumlah terjual minimal 1.".into()); }
     let Some(p) = store.products.iter_mut().find(|p| p.id == id) else {
         return Err("Item tidak ditemukan.".into());
     };
-    let unlimited = is_digital_category(&p.kategori) && p.stok == 0;
+    let is_dig = is_digital_category(&p.kategori);
+    let unlimited = is_dig && p.stok == 0;
     if !unlimited {
         if p.stok <= 0 { return Err("Stok habis.".into()); }
         if qty > p.stok { return Err(format!("Stok tidak cukup (tersisa {}).", p.stok)); }
         p.stok -= qty;
     }
+    let modal_use = if override_modal > 0 { override_modal } else { p.harga_modal };
+    let jual_use = if override_jual > 0 { override_jual } else { p.harga_jual };
     let now_sec = now_epoch();
     let now_str = now_wib();
-    let omzet = p.harga_jual.saturating_mul(qty);
-    let untung = (p.harga_jual - p.harga_modal).saturating_mul(qty);
+    let omzet = jual_use.saturating_mul(qty);
+    let untung = (jual_use - modal_use).saturating_mul(qty);
     p.updated_at = now_str.clone();
     let rec = SaleRecord {
         id: format!("sale-{}-{}", now_sec, store.sales.len() + 1),
@@ -574,10 +653,13 @@ fn sell_qty_item(store: &mut Store, id: &str, qty: i32) -> Result<i32, String> {
         timestamp_epoch: now_sec,
         tanggal: now_str,
         date_key: date_key_of(now_sec),
+        is_digital: is_dig,
+        note: note.trim().to_string(),
+        is_bon,
     };
-    store.sales.push(rec);
+    store.sales.push(rec.clone());
     store.total_untung_terjual += i64::from(untung);
-    Ok(qty)
+    Ok(rec)
 }
 
 fn reset_form(ui: &AppWindow, editing_id: &Rc<RefCell<Option<String>>>, pending: &Rc<RefCell<Vec<PendingPhoto>>>) {
@@ -620,15 +702,16 @@ fn main() -> Result<(), slint::PlatformError> {
     let pending: Rc<RefCell<Vec<PendingPhoto>>> = Rc::new(RefCell::new(Vec::new()));
     let editing_id: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     let selling_id: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+    let restock_id: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+    let delete_sale_id: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     let preview_state: Rc<RefCell<(String, Vec<String>, usize)>> =
         Rc::new(RefCell::new((String::new(), Vec::new(), 0)));
-    
 
     ui.set_app_version(format!("v{APP_VERSION}").into());
     ui.set_update_btn_text("Cek update".into());
     ui.set_update_available(false);
 
-    // Auto-cek update di background (senyap: tanpa popup & tanpa ganggu status jika tidak ada update)
+    // Auto-cek update di background (senyap)
     {
         let ui_w = ui.as_weak();
         std::thread::spawn(move || {
@@ -749,7 +832,8 @@ fn main() -> Result<(), slint::PlatformError> {
             });
         });
     }
-    // Buka link eksternal (link beli barang fisik / halaman GitHub Releases)
+
+    // Buka link eksternal
     {
         let ui_w = ui.as_weak();
         ui.on_open_link(move |url| {
@@ -781,6 +865,30 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    // Sub-filter Produk Digital & Sortir Katalog
+    {
+        let ui_w = ui.as_weak();
+        let store = store.clone();
+        let editing_id = editing_id.clone();
+        ui.on_set_dig_subfilter(move |f| {
+            if let Some(ui) = ui_w.upgrade() {
+                ui.set_dig_subfilter(f);
+                refresh_ui(&ui, &store.borrow(), editing_id.borrow().as_deref());
+            }
+        });
+    }
+    {
+        let ui_w = ui.as_weak();
+        let store = store.clone();
+        let editing_id = editing_id.clone();
+        ui.on_set_sort_mode(move |m| {
+            if let Some(ui) = ui_w.upgrade() {
+                ui.set_sort_mode(m);
+                refresh_ui(&ui, &store.borrow(), editing_id.borrow().as_deref());
+            }
+        });
+    }
+
     // Format ribuan
     {
         let ui_w = ui.as_weak();
@@ -797,6 +905,24 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(ui) = ui_w.upgrade() {
                 let s = fmt_rp(parse_rp(t.as_str()));
                 if t.as_str() != s { ui.set_f_jual(s.into()); }
+            }
+        });
+    }
+    {
+        let ui_w = ui.as_weak();
+        ui.on_format_sell_modal(move |t| {
+            if let Some(ui) = ui_w.upgrade() {
+                let s = fmt_rp(parse_rp(t.as_str()));
+                if t.as_str() != s { ui.set_sell_modal(s.into()); }
+            }
+        });
+    }
+    {
+        let ui_w = ui.as_weak();
+        ui.on_format_sell_jual(move |t| {
+            if let Some(ui) = ui_w.upgrade() {
+                let s = fmt_rp(parse_rp(t.as_str()));
+                if t.as_str() != s { ui.set_sell_jual(s.into()); }
             }
         });
     }
@@ -829,6 +955,17 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_w = ui.as_weak();
         let store = store.clone();
         let editing_id = editing_id.clone();
+        ui.on_set_hist_type(move |t| {
+            if let Some(ui) = ui_w.upgrade() {
+                ui.set_hist_type(t);
+                refresh_ui(&ui, &store.borrow(), editing_id.borrow().as_deref());
+            }
+        });
+    }
+    {
+        let ui_w = ui.as_weak();
+        let store = store.clone();
+        let editing_id = editing_id.clone();
         ui.on_hist_filter_changed(move || {
             if let Some(ui) = ui_w.upgrade() {
                 refresh_ui(&ui, &store.borrow(), editing_id.borrow().as_deref());
@@ -836,49 +973,131 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Hapus satu riwayat
+    // Tandai Bon jadi Lunas
     {
         let ui_w = ui.as_weak();
         let store = store.clone();
         let path = path.clone();
         let editing_id = editing_id.clone();
-        ui.on_delete_sale(move |sid| {
+        ui.on_mark_sale_lunas(move |sid| {
             if let Some(ui) = ui_w.upgrade() {
-                if !confirm("Hapus riwayat penjualan ini? Stok tidak dikembalikan.") { return; }
                 let mut st = store.borrow_mut();
-                st.sales.retain(|s| s.id != sid.as_str());
-                st.total_untung_terjual = st.sales.iter().map(|s| i64::from(s.untung)).sum();
-                let _ = save_store(&path, &st);
-                refresh_ui(&ui, &st, editing_id.borrow().as_deref());
-                ui.set_status("1 riwayat penjualan dihapus.".into());
+                if let Some(rec) = st.sales.iter_mut().find(|s| s.id == sid.as_str()) {
+                    rec.is_bon = false;
+                    let nama = rec.item_nama.clone();
+                    let _ = save_store(&path, &st);
+                    refresh_ui(&ui, &st, editing_id.borrow().as_deref());
+                    ui.set_status(format!("Transaksi '{nama}' ditandai LUNAS.").into());
+                }
             }
         });
     }
 
-    // Hapus riwayat terfilter
+    // Salin Nota WA dari Riwayat
+    {
+        let ui_w = ui.as_weak();
+        let store = store.clone();
+        ui.on_copy_sale_receipt(move |sid| {
+            let Some(ui) = ui_w.upgrade() else { return; };
+            let st = store.borrow();
+            if let Some(rec) = st.sales.iter().find(|s| s.id == sid.as_str()) {
+                let txt = format_receipt_text(rec);
+                match arboard::Clipboard::new().and_then(|mut cb| cb.set_text(txt)) {
+                    Ok(()) => ui.set_status(format!("Nota '{}' disalin ke clipboard!", rec.item_nama).into()),
+                    Err(_) => ui.set_status("Gagal menyalin nota.".into()),
+                }
+            }
+        });
+    }
+
+    // Popup Hapus Riwayat (bisa pilih kembalikan stok untuk barang fisik)
+    {
+        let ui_w = ui.as_weak();
+        let store = store.clone();
+        let delete_sale_id = delete_sale_id.clone();
+        ui.on_open_delete_sale(move |sid| {
+            let Some(ui) = ui_w.upgrade() else { return; };
+            let st = store.borrow();
+            if let Some(rec) = st.sales.iter().find(|s| s.id == sid.as_str()) {
+                *delete_sale_id.borrow_mut() = Some(rec.id.clone());
+                let is_dig = rec.is_digital || is_digital_category(&rec.kategori);
+                ui.set_del_sale_label(format!("{} × {} (Rp {})", rec.item_nama, rec.qty, fmt_rp(rec.omzet)).into());
+                ui.set_del_sale_can_restore(!is_dig);
+                ui.set_del_sale_open(true);
+            }
+        });
+    }
+    {
+        let ui_w = ui.as_weak();
+        let delete_sale_id = delete_sale_id.clone();
+        ui.on_close_delete_sale(move || {
+            *delete_sale_id.borrow_mut() = None;
+            if let Some(ui) = ui_w.upgrade() { ui.set_del_sale_open(false); }
+        });
+    }
+    {
+        let ui_w = ui.as_weak();
+        let store = store.clone();
+        let path = path.clone();
+        let delete_sale_id = delete_sale_id.clone();
+        let editing_id = editing_id.clone();
+        ui.on_confirm_delete_sale(move |restore_stok| {
+            let Some(ui) = ui_w.upgrade() else { return; };
+            let Some(sid) = delete_sale_id.borrow_mut().take() else { return; };
+            let mut st = store.borrow_mut();
+            let mut restored_qty = 0i32;
+            let mut target_item_id = String::new();
+            if let Some(pos) = st.sales.iter().position(|s| s.id == sid) {
+                let rec = st.sales.remove(pos);
+                if restore_stok {
+                    target_item_id = rec.item_id;
+                    restored_qty = rec.qty;
+                }
+            }
+            if restore_stok && restored_qty > 0 {
+                if let Some(p) = st.products.iter_mut().find(|p| p.id == target_item_id) {
+                    p.stok += restored_qty;
+                    p.updated_at = now_wib();
+                }
+            }
+            st.total_untung_terjual = st.sales.iter().map(|s| i64::from(s.untung)).sum();
+            let _ = save_store(&path, &st);
+            ui.set_del_sale_open(false);
+            refresh_ui(&ui, &st, editing_id.borrow().as_deref());
+            ui.set_status(if restore_stok {
+                format!("Riwayat dihapus & {restored_qty} stok dikembalikan.").into()
+            } else {
+                "1 riwayat penjualan dihapus.".into()
+            });
+        });
+    }
+
+    // Hapus riwayat terfilter (langsung dengan konfirmasi inline)
     {
         let ui_w = ui.as_weak();
         let store = store.clone();
         let path = path.clone();
         let editing_id = editing_id.clone();
         ui.on_delete_filtered_sales(move || {
-            if let Some(ui) = ui_w.upgrade() {
-                let now_sec = now_epoch();
-                let p = ui.get_hist_period();
-                let f = ui.get_hist_from();
-                let t = ui.get_hist_to();
-                let q = ui.get_hist_query();
-                let n = store.borrow().sales.iter().filter(|s| sale_matches_filter(s, p.as_str(), f.as_str(), t.as_str(), q.as_str(), now_sec)).count();
-                if n == 0 || !confirm(&format!("Hapus {n} riwayat penjualan? Tidak bisa dibatalkan.")) { return; }
-                let mut st = store.borrow_mut();
-                let before = st.sales.len();
-                st.sales.retain(|s| !sale_matches_filter(s, p.as_str(), f.as_str(), t.as_str(), q.as_str(), now_sec));
-                let removed = before - st.sales.len();
-                st.total_untung_terjual = st.sales.iter().map(|s| i64::from(s.untung)).sum();
-                let _ = save_store(&path, &st);
-                refresh_ui(&ui, &st, editing_id.borrow().as_deref());
-                ui.set_status(format!("{removed} riwayat terfilter dihapus.").into());
+            let Some(ui) = ui_w.upgrade() else { return; };
+            let now_sec = now_epoch();
+            let p = ui.get_hist_period();
+            let tf = ui.get_hist_type();
+            let f = ui.get_hist_from();
+            let t = ui.get_hist_to();
+            let q = ui.get_hist_query();
+            let mut st = store.borrow_mut();
+            let before = st.sales.len();
+            st.sales.retain(|s| !sale_matches_filter(s, p.as_str(), tf.as_str(), f.as_str(), t.as_str(), q.as_str(), now_sec));
+            let removed = before - st.sales.len();
+            if removed == 0 {
+                ui.set_status("Tidak ada riwayat yang cocok untuk dihapus.".into());
+                return;
             }
+            st.total_untung_terjual = st.sales.iter().map(|s| i64::from(s.untung)).sum();
+            let _ = save_store(&path, &st);
+            refresh_ui(&ui, &st, editing_id.borrow().as_deref());
+            ui.set_status(format!("{removed} riwayat terfilter dihapus.").into());
         });
     }
 
@@ -895,6 +1114,59 @@ fn main() -> Result<(), slint::PlatformError> {
                     Ok(()) => ui.set_status(format!("Teks WA '{}' disalin!", p.nama).into()),
                     Err(_) => ui.set_status("Gagal menyalin ke clipboard.".into()),
                 }
+            }
+        });
+    }
+
+    // Popup Restok Cepat (+Stok) Barang Fisik
+    {
+        let ui_w = ui.as_weak();
+        let store = store.clone();
+        let restock_id = restock_id.clone();
+        ui.on_open_restock(move |id| {
+            let Some(ui) = ui_w.upgrade() else { return; };
+            let st = store.borrow();
+            if let Some(p) = st.products.iter().find(|p| p.id == id.as_str()) {
+                *restock_id.borrow_mut() = Some(p.id.clone());
+                ui.set_restock_title(p.nama.clone().into());
+                ui.set_restock_cur_stok(p.stok);
+                ui.set_restock_qty("5".into());
+                ui.set_restock_open(true);
+            }
+        });
+    }
+    {
+        let ui_w = ui.as_weak();
+        let restock_id = restock_id.clone();
+        ui.on_close_restock(move || {
+            *restock_id.borrow_mut() = None;
+            if let Some(ui) = ui_w.upgrade() { ui.set_restock_open(false); }
+        });
+    }
+    {
+        let ui_w = ui.as_weak();
+        let store = store.clone();
+        let path = path.clone();
+        let restock_id = restock_id.clone();
+        let editing_id = editing_id.clone();
+        ui.on_confirm_restock(move || {
+            let Some(ui) = ui_w.upgrade() else { return; };
+            let Some(id) = restock_id.borrow_mut().take() else { return; };
+            let add = parse_rp(ui.get_restock_qty().as_str());
+            if add <= 0 {
+                ui.set_status("Jumlah tambah stok minimal 1.".into());
+                return;
+            }
+            let mut st = store.borrow_mut();
+            if let Some(p) = st.products.iter_mut().find(|p| p.id == id) {
+                p.stok += add;
+                p.updated_at = now_wib();
+                let nama = p.nama.clone();
+                let new_stok = p.stok;
+                let _ = save_store(&path, &st);
+                ui.set_restock_open(false);
+                refresh_ui(&ui, &st, editing_id.borrow().as_deref());
+                ui.set_status(format!("Stok '{nama}' ditambah +{add} (sekarang {new_stok}).").into());
             }
         });
     }
@@ -935,23 +1207,10 @@ fn main() -> Result<(), slint::PlatformError> {
                         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
                 }) {
                     Ok(restored) => {
-                        if !confirm("Ganti semua data saat ini dengan isi backup?") { return; }
                         let _ = save_store(&path, &restored);
                         *store.borrow_mut() = restored;
                         reset_form(&ui, &editing_id, &pending);
-                        // Buka link eksternal (link beli barang fisik / halaman GitHub Releases)
-    {
-        let ui_w = ui.as_weak();
-        ui.on_open_link(move |url| {
-            let Some(ui) = ui_w.upgrade() else { return; };
-            match open_external_url(url.as_str()) {
-                Ok(msg) => ui.set_status(msg.into()),
-                Err(e) => ui.set_status(e.into()),
-            }
-        });
-    }
-
-    refresh_ui(&ui, &store.borrow(), None);
+                        refresh_ui(&ui, &store.borrow(), None);
                         ui.set_status("Restore data berhasil!".into());
                     }
                     Err(e) => ui.set_status(format!("Backup tidak valid: {e}").into()),
@@ -1055,7 +1314,7 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Edit & Batal Edit
+    // Edit, Batal Edit, & Hapus Item
     {
         let ui_w = ui.as_weak();
         let store = store.clone();
@@ -1094,21 +1353,27 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_cancel_edit(move || {
             if let Some(ui) = ui_w.upgrade() {
                 reset_form(&ui, &editing_id, &pending);
-                // Buka link eksternal (link beli barang fisik / halaman GitHub Releases)
-    {
-        let ui_w = ui.as_weak();
-        ui.on_open_link(move |url| {
-            let Some(ui) = ui_w.upgrade() else { return; };
-            match open_external_url(url.as_str()) {
-                Ok(msg) => ui.set_status(msg.into()),
-                Err(e) => ui.set_status(e.into()),
+                refresh_ui(&ui, &store.borrow(), None);
+                ui.set_status("Edit dibatalkan.".into());
             }
         });
     }
-
-    refresh_ui(&ui, &store.borrow(), None);
-                ui.set_status("Edit dibatalkan.".into());
-            }
+    {
+        let ui_w = ui.as_weak();
+        let store = store.clone();
+        let path = path.clone();
+        let editing_id = editing_id.clone();
+        let pending = pending.clone();
+        ui.on_delete_editing_item(move || {
+            let Some(ui) = ui_w.upgrade() else { return; };
+            let Some(eid) = editing_id.borrow().clone() else { return; };
+            let mut st = store.borrow_mut();
+            let nama = st.products.iter().find(|p| p.id == eid).map(|p| p.nama.clone()).unwrap_or_default();
+            st.products.retain(|p| p.id != eid);
+            let _ = save_store(&path, &st);
+            reset_form(&ui, &editing_id, &pending);
+            refresh_ui(&ui, &st, None);
+            ui.set_status(format!("Item '{nama}' dihapus.").into());
         });
     }
 
@@ -1184,7 +1449,7 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Popup Catat Terjual
+    // Popup Catat Terjual (Edit harga transaksi, catatan, Lunas/Bon, salin nota WA)
     {
         let ui_w = ui.as_weak();
         let store = store.clone();
@@ -1194,11 +1459,18 @@ fn main() -> Result<(), slint::PlatformError> {
             let st = store.borrow();
             if let Some(p) = st.products.iter().find(|p| p.id == id.as_str()) {
                 *selling_id.borrow_mut() = Some(p.id.clone());
-                let unlimited = is_digital_category(&p.kategori) && p.stok == 0;
+                let is_dig = is_digital_category(&p.kategori);
+                let unlimited = is_dig && p.stok == 0;
                 ui.set_sell_title(p.nama.clone().into());
                 ui.set_sell_max_stok(p.stok);
                 ui.set_sell_unlimited(unlimited);
+                ui.set_sell_is_digital(is_dig);
                 ui.set_sell_qty("1".into());
+                ui.set_sell_modal(fmt_rp(p.harga_modal).into());
+                ui.set_sell_jual(fmt_rp(p.harga_jual).into());
+                ui.set_sell_note("".into());
+                ui.set_sell_is_bon(false);
+                ui.set_sell_copy_wa(is_dig);
                 ui.set_status("".into());
                 ui.set_sell_open(true);
             }
@@ -1214,16 +1486,34 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(ui) = ui_w.upgrade() else { return; };
             let Some(id) = selling_id.borrow().clone() else { return; };
             let qty = parse_rp(ui.get_sell_qty().as_str());
+            let o_modal = parse_rp(ui.get_sell_modal().as_str());
+            let o_jual = parse_rp(ui.get_sell_jual().as_str());
+            let note = ui.get_sell_note().to_string();
+            let is_bon = ui.get_sell_is_bon();
+            let copy_wa = ui.get_sell_copy_wa();
             let mut st = store.borrow_mut();
-            match sell_qty_item(&mut st, &id, qty) {
-                Ok(n) => {
-                    match save_store(&path, &st) {
-                        Ok(()) => ui.set_status(format!("Terjual {n} unit.").into()),
-                        Err(e) => ui.set_status(e.into()),
+            match sell_qty_item(&mut st, &id, qty, o_modal, o_jual, note, is_bon) {
+                Ok(rec) => {
+                    let saved = save_store(&path, &st);
+                    let mut msg = match saved {
+                        Ok(()) => format!(
+                            "Terjual {} unit{} ({}).",
+                            rec.qty,
+                            if rec.is_bon { " [BON]" } else { "" },
+                            rec.item_nama
+                        ),
+                        Err(e) => e,
+                    };
+                    if copy_wa {
+                        let txt = format_receipt_text(&rec);
+                        if arboard::Clipboard::new().and_then(|mut cb| cb.set_text(txt)).is_ok() {
+                            msg.push_str(" Nota WA disalin!");
+                        }
                     }
                     *selling_id.borrow_mut() = None;
                     ui.set_sell_open(false);
                     refresh_ui(&ui, &st, editing_id.borrow().as_deref());
+                    ui.set_status(msg.into());
                 }
                 Err(e) => ui.set_status(e.into()),
             }
@@ -1295,11 +1585,9 @@ mod tests {
             deskripsi: "".into(), link_beli: "".into(), foto: "".into(), fotos: vec![],
             created_at: "".into(), updated_at: "".into(),
         });
-        assert_eq!(sell_qty_item(&mut st, "1", 2).unwrap(), 2);
+        let rec = sell_qty_item(&mut st, "1", 2, 0, 0, "".into(), false).unwrap();
+        assert_eq!(rec.qty, 2);
         assert_eq!(st.sales.len(), 1);
         assert_eq!(st.total_untung_terjual, 2000);
     }
 }
-
-
-
