@@ -47,7 +47,7 @@ global C {
     out property <color> mute: #929daa; out property <color> accent: #4ade9b; out property <color> ink: #06291a;
     out property <color> warn: #f5b942; out property <color> bad: #ff7b72;
 }
-component T inherits Text { color: C.text; font-size: 12px; vertical-alignment: center; overflow: elide; }
+component T inherits Text { color: C.text; font-size: 13px; vertical-alignment: center; overflow: elide; }
 
 component Btn inherits Rectangle {
     in property <string> text; in property <bool> primary; in property <bool> danger; in property <bool> enabled: true;
@@ -81,7 +81,7 @@ component Stat inherits Rectangle {
     in property <string> label; in property <string> value; in property <color> tone: C.text;
     background: C.card; border-radius: 12px; preferred-width: 0px; horizontal-stretch: 1;
     VerticalLayout { padding: 10px; spacing: 3px;
-        T { text: label; color: C.mute; font-size: 11px; }
+        T { text: label; color: C.mute; font-size: 12px; }
         T { text: value; color: tone; font-size: 17px; font-weight: 700; }
     }
 }
@@ -95,20 +95,20 @@ component ProductCard inherits Rectangle {
     border-width: item.is_editing ? 2px : 1px; border-color: item.is_editing ? C.accent : C.line;
     VerticalLayout { padding: 8px; spacing: 4px;
         Rectangle { height: 106px; border-radius: 8px; background: C.input; clip: true;
-            if item.foto_count == 0 : T { width: 100%; height: 100%; text: item.nama == "" ? "" : "Tanpa foto"; color: C.mute; horizontal-alignment: center; font-size: 11px; }
+            if item.foto_count == 0 : T { width: 100%; height: 100%; text: item.nama == "" ? "" : "Tanpa foto"; color: C.mute; horizontal-alignment: center; font-size: 12px; }
             if item.foto_count > 0 : Image { width: 100%; height: 100%; source: item.foto1; image-fit: contain; }
             if item.foto_count > 0 : TouchArea { mouse-cursor: pointer; clicked => { root.preview-click(item.id, 0); } }
             if item.foto_count > 1 : Rectangle {
                 x: parent.width - 34px; y: 6px; width: 28px; height: 18px; border-radius: 4px; background: #000000bb;
-                T { text: "1/" + item.foto_count; font-size: 9px; font-weight: 700; horizontal-alignment: center; }
+                T { text: "1/" + item.foto_count; font-size: 12px; font-weight: 700; horizontal-alignment: center; }
             }
         }
         T { text: item.nama; font-size: 12px; font-weight: 700; }
-        T { text: item.kategori; color: C.mute; font-size: 10px; }
+        T { text: item.kategori; color: C.mute; font-size: 12px; }
         T { text: "Rp " + item.harga_jual_fmt; font-size: 14px; font-weight: 700; }
         HorizontalLayout { spacing: 4px;
-            T { horizontal-stretch: 1; text: item.stok == 0 ? "Habis" : "Stok " + item.stok; font-weight: 700; font-size: 10px; color: item.stok == 0 ? C.bad : item.stok <= 3 ? C.warn : C.mute; }
-            T { text: "Laba " + item.untung_fmt; color: item.untung_negatif ? C.bad : C.accent; font-size: 10px; }
+            T { horizontal-stretch: 1; text: item.stok == 0 ? "Habis" : "Stok " + item.stok; font-weight: 700; font-size: 12px; color: item.stok == 0 ? C.bad : item.stok <= 3 ? C.warn : C.mute; }
+            T { text: "Laba " + item.untung_fmt; color: item.untung_negatif ? C.bad : C.accent; font-size: 12px; }
         }
         Rectangle { }
         HorizontalLayout { spacing: 4px;
@@ -132,13 +132,13 @@ component DigitalListItem inherits Rectangle {
     VerticalLayout { padding: 10px; spacing: 5px;
         HorizontalLayout { spacing: 6px;
             T { horizontal-stretch: 1; text: item.nama; font-size: 13px; font-weight: 700; }
-            T { text: item.kategori; color: C.mute; font-size: 10px; }
+            T { text: item.kategori; color: C.mute; font-size: 12px; }
         }
         HorizontalLayout { spacing: 8px;
             T { text: "Rp " + item.harga_jual_fmt; font-size: 15px; font-weight: 700; horizontal-stretch: 1; }
-            T { text: "Laba " + item.untung_fmt; color: item.untung_negatif ? C.bad : C.accent; font-size: 11px; }
+            T { text: "Laba " + item.untung_fmt; color: item.untung_negatif ? C.bad : C.accent; font-size: 12px; }
         }
-        T { text: item.stok == 0 ? "Stok: Tidak terbatas" : "Stok: " + item.stok; font-weight: 600; font-size: 11px; color: item.stok == 0 ? C.accent : item.stok <= 3 ? C.warn : C.mute; }
+        T { text: item.stok == 0 ? "Stok: Tidak terbatas" : "Stok: " + item.stok; font-weight: 600; font-size: 12px; color: item.stok == 0 ? C.accent : item.stok <= 3 ? C.warn : C.mute; }
         HorizontalLayout { spacing: 5px;
             Btn { horizontal-stretch: 1; primary: true; text: "Jual"; enabled: true; clicked => { root.sell-click(item.id); } }
             Btn { text: "Edit"; clicked => { root.edit-click(item.id); } }
@@ -280,7 +280,8 @@ export component AppWindow inherits Window {
 
     property <bool> form_open: false;
     property <bool> drawer: is_editing || (form_open && active_tab != 2);
-    default-font-size: 12px;
+    default-font-family: "Segoe UI";
+    default-font-size: 13px;
 
     HorizontalLayout {
         Rectangle { width: 170px; background: C.side;
@@ -307,7 +308,7 @@ export component AppWindow inherits Window {
                         border-width: 1px; border-color: C.side;
                     }
                 }
-                T { text: root.app_version; color: C.mute; font-size: 11px; horizontal-alignment: center; }
+                T { text: root.app_version; color: C.mute; font-size: 12px; horizontal-alignment: center; }
             }
         }
         VerticalLayout { padding: 14px; spacing: 8px; horizontal-stretch: 1;
@@ -412,14 +413,14 @@ export component AppWindow inherits Window {
                                 HorizontalLayout { spacing: 6px;
                                     T { text: s.item_nama + " × " + s.qty; font-size: 13px; font-weight: 700; }
                                     if s.is_bon : Rectangle { width: 38px; height: 18px; border-radius: 4px; background: #3d2022;
-                                        T { text: "BON"; color: C.bad; font-size: 10px; font-weight: 700; horizontal-alignment: center; }
+                                        T { text: "BON"; color: C.bad; font-size: 12px; font-weight: 700; horizontal-alignment: center; }
                                     }
                                 }
-                                T { text: s.tanggal + "  •  " + s.kategori + (s.note != "" ? ("  •  " + s.note) : ""); color: C.mute; font-size: 11px; }
+                                T { text: s.tanggal + "  •  " + s.kategori + (s.note != "" ? ("  •  " + s.note) : ""); color: C.mute; font-size: 12px; }
                             }
                             VerticalLayout {
                                 T { text: "Rp " + s.omzet_fmt; font-weight: 700; horizontal-alignment: right; }
-                                T { text: "Untung " + s.untung_fmt; color: C.accent; font-size: 11px; horizontal-alignment: right; }
+                                T { text: "Untung " + s.untung_fmt; color: C.accent; font-size: 12px; horizontal-alignment: right; }
                             }
                             if s.is_bon : Btn { height: 28px; primary: true; text: "Lunas"; clicked => { root.mark-sale-lunas(s.id); } }
                             Btn { height: 28px; text: "Nota"; clicked => { root.copy-sale-receipt(s.id); } }
@@ -428,7 +429,7 @@ export component AppWindow inherits Window {
                     }
                 }
             }
-            T { text: status; color: C.mute; font-size: 11px; }
+            T { text: status; color: C.mute; font-size: 12px; }
         }
 
         // Drawer Form Tambah / Edit Item
@@ -482,19 +483,19 @@ export component AppWindow inherits Window {
             TouchArea {}
             VerticalLayout { padding: 18px; spacing: 8px;
                 T { text: "Catat terjual"; font-size: 16px; font-weight: 700; }
-                T { text: sell_unlimited ? (sell_title + " (stok tidak terbatas)") : (sell_title + " (stok " + sell_max_stok + ")"); color: C.mute; font-size: 11px; }
+                T { text: sell_unlimited ? (sell_title + " (stok tidak terbatas)") : (sell_title + " (stok " + sell_max_stok + ")"); color: C.mute; font-size: 12px; }
                 HorizontalLayout { spacing: 8px;
-                    VerticalLayout { spacing: 3px; T { text: "Jumlah"; color: C.mute; font-size: 11px; }
+                    VerticalLayout { spacing: 3px; T { text: "Jumlah"; color: C.mute; font-size: 12px; }
                         qty := Field { hint: "1"; text <=> root.sell_qty; accepted => { root.confirm-sell(); } init => { self.grab(); } }
                     }
-                    VerticalLayout { spacing: 3px; T { text: "Modal/unit (Rp)"; color: C.mute; font-size: 11px; }
+                    VerticalLayout { spacing: 3px; T { text: "Modal/unit (Rp)"; color: C.mute; font-size: 12px; }
                         Field { hint: "0"; text <=> root.sell_modal; edited(t) => { root.format-sell-modal(t); } }
                     }
-                    VerticalLayout { spacing: 3px; T { text: "Jual/unit (Rp)"; color: C.mute; font-size: 11px; }
+                    VerticalLayout { spacing: 3px; T { text: "Jual/unit (Rp)"; color: C.mute; font-size: 12px; }
                         Field { hint: "0"; text <=> root.sell_jual; edited(t) => { root.format-sell-jual(t); } }
                     }
                 }
-                T { text: sell_is_digital ? "Catatan (No HP / ID PLN / ID Game)" : "Catatan transaksi (opsional)"; color: C.mute; font-size: 11px; }
+                T { text: sell_is_digital ? "Catatan (No HP / ID PLN / ID Game)" : "Catatan transaksi (opsional)"; color: C.mute; font-size: 12px; }
                 Field { hint: sell_is_digital ? "Contoh: 0812xxxx / 1423xxxx" : "Contoh: nama pembeli"; text <=> root.sell_note; }
                 HorizontalLayout { spacing: 6px;
                     Btn { horizontal-stretch: 1; text: "Status: Lunas"; primary: !root.sell_is_bon; clicked => { root.sell_is_bon = false; } }
@@ -518,7 +519,7 @@ export component AppWindow inherits Window {
             TouchArea {}
             VerticalLayout { padding: 18px; spacing: 10px;
                 T { text: "Tambah stok cepat"; font-size: 16px; font-weight: 700; }
-                T { text: restock_title + " (stok sekarang: " + restock_cur_stok + ")"; color: C.mute; font-size: 11px; }
+                T { text: restock_title + " (stok sekarang: " + restock_cur_stok + ")"; color: C.mute; font-size: 12px; }
                 rq := Field { hint: "Jumlah tambah stok"; text <=> root.restock_qty; accepted => { root.confirm-restock(); } init => { self.grab(); } }
                 HorizontalLayout { spacing: 8px;
                     Btn { text: "Batal"; clicked => { root.close-restock(); } }
@@ -536,7 +537,7 @@ export component AppWindow inherits Window {
             TouchArea {}
             VerticalLayout { padding: 18px; spacing: 10px;
                 T { text: "Hapus riwayat penjualan"; font-size: 16px; font-weight: 700; }
-                T { text: del_sale_label; color: C.mute; font-size: 11px; }
+                T { text: del_sale_label; color: C.mute; font-size: 12px; }
                 Rectangle { }
                 HorizontalLayout { spacing: 6px;
                     Btn { text: "Batal"; clicked => { root.close-delete-sale(); } }
@@ -591,9 +592,9 @@ export component AppWindow inherits Window {
                     border-width: 1px; border-color: C.line; clip: true;
                     ScrollView {
                         VerticalLayout { padding: 10px;
-                            T { text: "Log perubahan & perbaikan:"; color: C.accent; font-size: 11px; font-weight: 700; }
+                            T { text: "Log perubahan & perbaikan:"; color: C.accent; font-size: 12px; font-weight: 700; }
                             Rectangle { height: 4px; }
-                            Text { text: root.update_changelog; color: C.text; font-size: 11px; wrap: word-wrap; }
+                            Text { text: root.update_changelog; color: C.text; font-size: 12px; wrap: word-wrap; }
                         }
                     }
                 }
@@ -601,7 +602,7 @@ export component AppWindow inherits Window {
                     Rectangle { height: 10px; border-radius: 5px; background: C.input; clip: true;
                         Rectangle { x: 0px; y: 0px; height: 100%; width: parent.width * root.update_progress; border-radius: 5px; background: C.accent; }
                     }
-                    T { text: root.update_progress_text; color: C.mute; font-size: 11px; }
+                    T { text: root.update_progress_text; color: C.mute; font-size: 12px; }
                 }
                 if root.update_changelog == "" : Rectangle { }
                 if !root.update_downloading : HorizontalLayout { spacing: 8px;
@@ -618,3 +619,4 @@ export component AppWindow inherits Window {
         }
     }
 }
+
