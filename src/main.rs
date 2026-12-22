@@ -15,6 +15,30 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 slint::include_modules!();
 
+fn open_external_url(raw: &str) -> Result<String, String> {
+    let u = raw.trim();
+    if u.is_empty() {
+        return Err("Link kosong.".into());
+    }
+    if u.starts_with("http://") || u.starts_with("https://") {
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            std::process::Command::new("cmd")
+                .args(["/C", "start", "", u])
+                .creation_flags(0x08000000)
+                .spawn()
+                .map_err(|e| format!("Gagal membuka link: {e}"))?;
+        }
+        Ok(format!("Membuka link: {u}"))
+    } else {
+        arboard::Clipboard::new()
+            .and_then(|mut cb| cb.set_text(u))
+            .map_err(|_| "Gagal menyalin nama toko/link.".to_string())?;
+        Ok(format!("Teks toko disalin: {u}"))
+    }
+}
+
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const GITHUB_RELEASE_API: &str = "https://api.github.com/repos/Kingkong117z/StokNiaga/releases/latest";
 
@@ -612,10 +636,10 @@ fn main() -> Result<(), slint::PlatformError> {
                             } else {
                                 ui.set_update_available(false);
                                 ui.set_update_btn_text("Cek update".into());
-                                ui.set_update_dialog_msg("sudah paling terbaru".into());
+                                ui.set_update_dialog_msg("sudah versi paling baru".into());
                                 ui.set_update_dialog_can_install(false);
                                 ui.set_update_dialog_open(true);
-                                ui.set_status("sudah paling terbaru".into());
+                                ui.set_status("sudah versi paling baru".into());
                             }
                         }
                         Err(e) => {
@@ -662,6 +686,18 @@ fn main() -> Result<(), slint::PlatformError> {
             });
         });
     }
+    // Buka link eksternal (link beli barang fisik / halaman GitHub Releases)
+    {
+        let ui_w = ui.as_weak();
+        ui.on_open_link(move |url| {
+            let Some(ui) = ui_w.upgrade() else { return; };
+            match open_external_url(url.as_str()) {
+                Ok(msg) => ui.set_status(msg.into()),
+                Err(e) => ui.set_status(e.into()),
+            }
+        });
+    }
+
     refresh_ui(&ui, &store.borrow(), None);
     ui.set_status(format!("Data: {}", path.display()).into());
 
@@ -840,7 +876,19 @@ fn main() -> Result<(), slint::PlatformError> {
                         let _ = save_store(&path, &restored);
                         *store.borrow_mut() = restored;
                         reset_form(&ui, &editing_id, &pending);
-                        refresh_ui(&ui, &store.borrow(), None);
+                        // Buka link eksternal (link beli barang fisik / halaman GitHub Releases)
+    {
+        let ui_w = ui.as_weak();
+        ui.on_open_link(move |url| {
+            let Some(ui) = ui_w.upgrade() else { return; };
+            match open_external_url(url.as_str()) {
+                Ok(msg) => ui.set_status(msg.into()),
+                Err(e) => ui.set_status(e.into()),
+            }
+        });
+    }
+
+    refresh_ui(&ui, &store.borrow(), None);
                         ui.set_status("Restore data berhasil!".into());
                     }
                     Err(e) => ui.set_status(format!("Backup tidak valid: {e}").into()),
@@ -983,7 +1031,19 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_cancel_edit(move || {
             if let Some(ui) = ui_w.upgrade() {
                 reset_form(&ui, &editing_id, &pending);
-                refresh_ui(&ui, &store.borrow(), None);
+                // Buka link eksternal (link beli barang fisik / halaman GitHub Releases)
+    {
+        let ui_w = ui.as_weak();
+        ui.on_open_link(move |url| {
+            let Some(ui) = ui_w.upgrade() else { return; };
+            match open_external_url(url.as_str()) {
+                Ok(msg) => ui.set_status(msg.into()),
+                Err(e) => ui.set_status(e.into()),
+            }
+        });
+    }
+
+    refresh_ui(&ui, &store.borrow(), None);
                 ui.set_status("Edit dibatalkan.".into());
             }
         });
@@ -1177,4 +1237,5 @@ mod tests {
         assert_eq!(st.total_untung_terjual, 2000);
     }
 }
+
 
